@@ -3,9 +3,9 @@ import re
 from pathlib import Path
 
 import pytest
-from testproof import inline, project, readers
+from redire import inline, project, readers
 
-SRC = Path(__file__).resolve().parents[1] / "src" / "testproof"
+SRC = Path(__file__).resolve().parents[1] / "src" / "redire"
 
 
 def test_junit_reader_ignores_text_around_the_report():
@@ -84,7 +84,7 @@ def test_globs(pattern, path, expected):
     ("[suite.a]\nrun='x'\nformat='junit'\ncode='a'\ntests=['b']", "code"),
 ])
 def test_configuration_mistakes_are_named(blank, text, problem):
-    blank.write("testproof.toml", text)
+    blank.write("redire.toml", text)
     code, out = blank.status()
     assert code == 2
     assert problem in out["error"]
@@ -92,7 +92,7 @@ def test_configuration_mistakes_are_named(blank, text, problem):
 
 def test_missing_test_command_is_an_environment_error(py):
     from conftest import MAP
-    py.write("testproof.toml", re.sub(r'run = .*', 'run = "no-such-program-xyz {files}"', py.read("testproof.toml")))
+    py.write("redire.toml", re.sub(r'run = .*', 'run = "no-such-program-xyz {files}"', py.read("redire.toml")))
     code, out = py.red(MAP)
     assert code == 2
     assert "no-such-program-xyz" in out["error"]
@@ -112,7 +112,7 @@ def test_core_names_no_language_or_framework():
 
 
 def outcome(*cases, file="t.js", known=("t.js",), cwd=".", unique=False):
-    from testproof.runner import Places, Test, outcome
+    from redire.runner import Places, Test, outcome
     places = Places(Path("C:/p") if __import__("os").name == "nt" else Path("/p"), cwd, list(known))
     return outcome(Test("s", file, "a"), list(cases), places, unique).status
 

@@ -47,7 +47,7 @@ def test_a_skipped_test_is_not_evidence(py):
 
 def test_same_test_name_in_another_file_is_not_mistaken_for_the_expected_one(py):
     # Without this option pytest stops at the file that does not load and never reports the other one.
-    py.write("testproof.toml", py.read("testproof.toml").replace("{files}", "--continue-on-collection-errors tests"))
+    py.write("redire.toml", py.read("redire.toml").replace("{files}", "--continue-on-collection-errors tests"))
     py.write("tests/test_other.py", "def test_absent_hides():\n    assert False\n")
     py.write("src/impl.py", GOOD)
     code, out = py.red(MAP)
@@ -225,7 +225,7 @@ def test_red_is_kept_when_only_the_map_changes(py_green):
 def test_records_of_an_older_rule_set_are_not_used(py_green):
     py_green.mutate([BREAK_VISIBLE, BREAK_TOTAL])
     assert py_green.status()[0] == 0
-    records = next((py_green.root / ".git" / "testproof" / "groups").glob("*.jsonl"))
+    records = next((py_green.root / ".git" / "redire" / "groups").glob("*.jsonl"))
     text = records.read_text(encoding="utf-8")
     assert '"rules": ' in text
     records.write_text(re.sub(r'"rules": \d+', '"rules": 0', text), encoding="utf-8")

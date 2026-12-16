@@ -1,8 +1,10 @@
-# testproof
+# Redire
+
+> Green is not proof. Return to red.
 
 你的測試全部通過，但它們真的守得住需求嗎？
 
-testproof 執行專案原有的測試指令，並留下三種證據：
+redire 執行專案原有的測試指令，並留下三種證據：
 
 1. 實作還沒寫時，測試會失敗（`red`）。
 2. 實作完成後，測試會通過，而且測試沒被改過（`green`）。
@@ -25,10 +27,10 @@ uv tool install git+<這個 repo 的網址>
 **1. 產生設定檔**
 
 ```
-testproof init
+redire init
 ```
 
-在專案根目錄產生 `testproof.toml`。改成你的測試指令與路徑後提交：
+在專案根目錄產生 `redire.toml`。改成你的測試指令與路徑後提交：
 
 ```toml
 [suite.main]
@@ -48,7 +50,7 @@ tests = ["tests/**"]
 ```
 
 ```
-testproof red --group sync --map map.json
+redire red --group sync --map map.json
 ```
 
 `group` 是一組一起驗收的需求，名稱自訂。
@@ -57,7 +59,7 @@ testproof red --group sync --map map.json
 **3. 寫實作，確認綠燈**
 
 ```
-testproof green --group sync
+redire green --group sync
 ```
 
 **4. 選改壞處，寫 `plan.json`**
@@ -72,9 +74,9 @@ testproof green --group sync
 ```
 
 ```
-testproof view   --group sync
-testproof mutate --group sync --plan plan.json
-testproof status --group sync --map map.json --plan plan.json
+redire view   --group sync
+redire mutate --group sync --plan plan.json
+redire status --group sync --map map.json --plan plan.json
 ```
 
 `view` 顯示實作改了什麼，不顯示測試。由沒看過測試的人或 agent 依它選改壞處，才不會專挑測試一定抓得到的地方。實作在 `red` 之前就存在時，`view` 沒有內容，改看需求與實作檔。
@@ -120,7 +122,7 @@ testproof status --group sync --map map.json --plan plan.json
 除了 `init` 與 `recover`，每個指令都要 `--group`。
 
 每個指令輸出一個 JSON 物件。結束碼：0 成立，1 不成立，2 用法或環境錯誤。
-在 CI 或 hook 中，只要檢查 `testproof status` 的結束碼。紀錄存在本機的 `.git` 內，所以要在產生紀錄的同一個工作目錄檢查。
+在 CI 或 hook 中，只要檢查 `redire status` 的結束碼。紀錄存在本機的 `.git` 內，所以要在產生紀錄的同一個工作目錄檢查。
 
 ## 各測試框架的設定
 
@@ -150,7 +152,7 @@ testproof status --group sync --map map.json --plan plan.json
 - **編譯失敗看起來像測試失敗**：多數框架對兩者回報相同的結束碼。
 - **沒跑到測試看起來像通過**：node:test 與 Cargo 在沒有符合的測試時，結束碼是 0。
 
-testproof 每次寫檔都把修改時間往後移，只認報告中實際出現的測試，並在最後用還原後的原始碼再跑一次。
+redire 每次寫檔都把修改時間往後移，只認報告中實際出現的測試，並在最後用還原後的原始碼再跑一次。
 
 ## 它不保證什麼
 
@@ -158,10 +160,16 @@ testproof 每次寫檔都把修改時間往後移，只認報告中實際出現�
 - 沒有列在對照表的需求。
 - `map.json` 與 `plan.json` 是否完整。刪掉一條需求或一項改壞處，工具不會知道。
 - 整個專案沒有退化。它只看對照表列出的測試，完整的回歸測試要另外跑。
-- 紀錄沒有被竄改。紀錄存在本機，能執行 testproof 的人也能改寫它。需要防範時，由驗收的一方在自己的環境重跑。
-- 測試指令在 `red` 與 `green` 之間沒有改變。`testproof.toml` 的變動要由驗收的一方審查。
+- 紀錄沒有被竄改。紀錄存在本機，能執行 redire 的人也能改寫它。需要防範時，由驗收的一方在自己的環境重跑。
+- 測試指令在 `red` 與 `green` 之間沒有改變。`redire.toml` 的變動要由驗收的一方審查。
 
 `mutate` 會暫時修改工作目錄的原始碼。執行期間不要編輯同一個專案。
+
+## 名稱由來
+
+拉丁文 `redīre` 的意思是「返回」。測試從紅燈開始，實作讓它轉綠，Redire 再故意改壞實作，讓它回到紅燈。
+
+把 `REDIRE` 的字母重新排列，就是 `I ERRED`（我犯了錯）。
 
 ## 開發
 
@@ -173,4 +181,4 @@ uv run pytest
 
 缺少 Dart、Cargo 或 Node 時，對應的測試會略過。Vitest 測試會從 npm 下載套件。
 
-新增報告格式：在 `src/testproof/readers.py` 加一個讀取器，並在 `tests/test_runners.py` 加一個範例專案。其他檔案不得出現語言或框架名稱，有測試檢查。
+新增報告格式：在 `src/redire/readers.py` 加一個讀取器，並在 `tests/test_runners.py` 加一個範例專案。其他檔案不得出現語言或框架名稱，有測試檢查。

@@ -62,7 +62,7 @@ def test_code_that_does_not_load_is_not_a_kill(py_green):
 
 
 def test_timeout_is_reported_and_the_file_restored(py_green):
-    py_green.write("testproof.toml", py_green.read("testproof.toml") + "timeout = 4\n")
+    py_green.write("redire.toml", py_green.read("redire.toml") + "timeout = 4\n")
     started = time.monotonic()
     code, result = one(py_green, replace="import time; time.sleep(120)")
     assert (code, result["result"]) == (1, "timeout")
@@ -72,10 +72,10 @@ def test_timeout_is_reported_and_the_file_restored(py_green):
 
 def test_only_a_caught_item_is_reused(py_green):
     """A timeout can be caused by the machine, so running it again must be possible."""
-    config = py_green.read("testproof.toml")
+    config = py_green.read("redire.toml")
     slow = {**BREAK_VISIBLE, "replace": "import os, time; time.sleep(60 * os.path.exists('slow'))"}
     py_green.write("slow", "")
-    py_green.write("testproof.toml", config + "timeout = 4\n")
+    py_green.write("redire.toml", config + "timeout = 4\n")
     assert one(py_green, **slow)[1]["result"] == "timeout"
     (py_green.root / "slow").unlink()
     code, result = one(py_green, **slow)
@@ -95,7 +95,7 @@ def test_survivor_is_tried_again(py_green):
 def test_target_outside_the_mapped_suites_is_refused(py_green):
     """Its content is not part of the fingerprint, so a later change would go unnoticed."""
     py_green.write("other/lib.py", "V = 1\n")
-    py_green.write("testproof.toml", py_green.read("testproof.toml") +
+    py_green.write("redire.toml", py_green.read("redire.toml") +
                    '\n[suite.other]\nrun = "x"\nformat = "junit"\ncode = ["other/**"]\ntests = ["other/tests/**"]\n')
     code, out = py_green.mutate([{**BREAK_VISIBLE, "file": "other/lib.py", "find": "V = 1", "replace": "V = 2"}])
     assert code == 2
@@ -202,7 +202,7 @@ def test_second_process_is_refused_while_one_runs(py_green):
     try:
         code, out = py_green.run("recover")
         assert code == 2
-        assert "another testproof" in out["error"]
+        assert "another redire" in out["error"]
     finally:
         process.wait(timeout=60)
     assert py_green.read("src/impl.py") == GOOD
@@ -248,8 +248,8 @@ def test_interrupted_batch_is_run_again(py_green):
 
 def test_edit_saved_after_reading_is_not_overwritten(py):
     """An editor saves between the moment the source is read and the moment it is mutated."""
-    from testproof.errors import Refused
-    from testproof.store import Store
+    from redire.errors import Refused
+    from redire.store import Store
     store = Store(py.root)
     py.write("src/impl.py", "NEW EDIT")
     with pytest.raises(Refused, match="src/impl.py"):

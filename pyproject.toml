@@ -3,7 +3,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [project]
-name = "testproof"
+name = "redire"
 version = "0.1.0"
 description = "Evidence that tests guard their requirements: red, green, and red again when the code is broken."
 readme = "README.md"
@@ -11,13 +11,13 @@ requires-python = ">=3.11"
 dependencies = []
 
 [project.scripts]
-testproof = "testproof.cli:main"
+redire = "redire.cli:main"
 
 [dependency-groups]
 dev = ["pytest>=8", "pytest-timeout>=2.3"]
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/testproof"]
+packages = ["src/redire"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -43,7 +43,7 @@ JS_GOOD = "export const visible = (a) => !a;\nexport const total = (x) => x.redu
 
 def dart(p, tmp):
     tool("dart")
-    p.write("testproof.toml", DART_CONFIG)
+    p.write("redire.toml", DART_CONFIG)
     p.write("pubspec.yaml", "name: sample\nenvironment:\n  sdk: '>=3.0.0 <4.0.0'\ndev_dependencies:\n  test: any\n")
     p.write(".gitignore", ".dart_tool/\n")
     p.write("lib/impl.dart", "bool visible(bool a) => throw UnimplementedError();\nint total(List<int> x) => throw UnimplementedError();\n")
@@ -58,7 +58,7 @@ def dart(p, tmp):
 
 def cargo(p, tmp):
     tool("cargo")
-    p.write("testproof.toml", CARGO_CONFIG)
+    p.write("redire.toml", CARGO_CONFIG)
     p.write("Cargo.toml", "[package]\nname = 'sample'\nversion = '0.1.0'\nedition = '2021'\n")
     p.write(".gitignore", "target/\nCargo.lock\n")
     inline = ("\n#[cfg(test)]\nmod tests {\n    use super::*;\n    #[test]\n    fn absent_hides() {\n"
@@ -72,7 +72,7 @@ def cargo(p, tmp):
 
 
 def js(p, config, header):
-    p.write("testproof.toml", config)
+    p.write("redire.toml", config)
     p.write(".gitignore", "node_modules/\n")
     p.write("src/impl.js", JS_STUB)
     p.write("test/impl.test.js", header + "import { visible, total } from '../src/impl.js';\n"
@@ -150,7 +150,7 @@ def test_two_suites_in_one_repository(blank):
                 "import { visible } from '../src/impl.js';\ntest('absent hides', () => { assert.equal(visible(true), false); });\n")
     api = PY_CONFIG.replace("[suite.py]", '[suite.py]\ncwd = "api"').replace('"src/**"', '"api/src/**"').replace('"tests/**"', '"api/tests/**"')
     web = NODE_CONFIG.replace("[suite.s]", '[suite.s]\ncwd = "web"').replace('"src/**"', '"web/src/**"').replace('"test/**"', '"web/test/**"')
-    blank.write("testproof.toml", api + web)
+    blank.write("redire.toml", api + web)
     mapping = [{"requirement": "hidden", "tests": [
         {"suite": "py", "file": "api/tests/test_impl.py", "name": "test_absent_hides"},
         {"suite": "s", "file": "web/test/impl.test.js", "name": "absent hides"}]}]

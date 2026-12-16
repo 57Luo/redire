@@ -7,11 +7,11 @@ from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
 
-from testproof import inline
-from testproof.errors import Refused
-from testproof.readers import READERS
+from redire import inline
+from redire.errors import Refused
+from redire.readers import READERS
 
-CONFIG = "testproof.toml"
+CONFIG = "redire.toml"
 
 
 @dataclass(frozen=True)
@@ -87,7 +87,7 @@ class Project:
         try:
             config = tomllib.loads((root / CONFIG).read_text(encoding="utf-8-sig"))
         except FileNotFoundError:
-            raise Refused(f"no {CONFIG} in {root}; run 'testproof init'") from None
+            raise Refused(f"no {CONFIG} in {root}; run 'redire init'") from None
         except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
             raise Refused(f"{CONFIG} cannot be read: {e}") from None
         suites = config.get("suite")

@@ -8,8 +8,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import quote
 
-from testproof.errors import Refused
-from testproof.project import digest, git
+from redire.errors import Refused
+from redire.project import digest, git
 
 # Raise this when evidence is judged differently. Records made under other rules are not used.
 RULES = 3
@@ -43,7 +43,7 @@ def write_forward(path: Path, data: bytes) -> None:
 class Store:
     def __init__(self, root: Path):
         self.root = root
-        self.dir = (root / git(root, "rev-parse", "--git-path", "testproof").decode("utf-8").strip()).resolve()
+        self.dir = (root / git(root, "rev-parse", "--git-path", "redire").decode("utf-8").strip()).resolve()
         self.backup = self.dir / "backup"
 
     @contextmanager
@@ -53,7 +53,7 @@ class Store:
             try:
                 _try_lock(handle)
             except OSError:
-                raise Refused("another testproof is running in this project") from None
+                raise Refused("another redire is running in this project") from None
             yield
 
     def _path(self, group: str) -> Path:
@@ -82,7 +82,7 @@ class Store:
     def refuse_if_interrupted(self) -> None:
         if self.interrupted():
             raise Refused("a mutation is in progress or was interrupted, so the source may be broken on purpose; "
-                          "wait for it, or run 'testproof recover'")
+                          "wait for it, or run 'redire recover'")
 
     @contextmanager
     def mutated(self, path: str, original: bytes, changed: bytes):
@@ -99,7 +99,7 @@ class Store:
         if not target.is_file() or target.read_bytes() != original:
             shutil.rmtree(self.backup, ignore_errors=True)
             raise Refused(f"{path} was changed while mutate was running; nothing was overwritten. "
-                          "Run 'testproof green' and then mutate again", 1)
+                          "Run 'redire green' and then mutate again", 1)
         os.replace(self.backup / "meta.tmp", self.backup / "meta.json")
         try:
             write_forward(target, changed)

@@ -9,9 +9,9 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
-from testproof.errors import Refused
-from testproof.project import Project, Suite
-from testproof.readers import FAILED, READERS, SKIPPED, Case
+from redire.errors import Refused
+from redire.project import Project, Suite
+from redire.readers import FAILED, READERS, SKIPPED, Case
 
 DEFAULT_LIMIT = 1800.0
 EXCERPT = 2000
@@ -178,7 +178,7 @@ def _run_suite(project: Project, suite: Suite, tests: list[Test], limit: float, 
     if not cwd.is_dir():
         raise Refused(f"suite '{suite.name}': cwd does not exist: {suite.cwd}")
     reader = READERS[suite.format]
-    with tempfile.TemporaryDirectory(prefix="testproof-", ignore_cleanup_errors=True) as scratch:
+    with tempfile.TemporaryDirectory(prefix="redire-", ignore_cleanup_errors=True) as scratch:
         report, out, err = (Path(scratch) / n for n in ("report", "out", "err"))
         args = _command(suite, cwd, project.root, tests, report)
         started, timed_out = time.monotonic(), False

@@ -37,7 +37,7 @@ class Project:
         return {**os.environ, "PYTHONPATH": str(SRC), "PYTHONIOENCODING": "utf-8"}
 
     def argv(self, *args: str) -> list[str]:
-        return [sys.executable, "-m", "testproof", *args]
+        return [sys.executable, "-m", "redire", *args]
 
     def run(self, *args: str):
         done = subprocess.run(self.argv(*args), cwd=self.root, env=self.env(), capture_output=True,
@@ -100,7 +100,7 @@ def blank(tmp_path):
 @pytest.fixture
 def py(blank):
     """A Python project whose implementation does not exist yet."""
-    blank.write("testproof.toml", PY_CONFIG)
+    blank.write("redire.toml", PY_CONFIG)
     blank.write("src/impl.py", STUB)
     blank.write("tests/test_impl.py", TESTS)
     return blank

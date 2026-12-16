@@ -7,11 +7,11 @@ import json
 import sys
 from pathlib import Path
 
-from testproof.errors import Refused
-from testproof.evidence import Evidence
-from testproof.project import CONFIG, Project, find_root
-from testproof.store import Store
-from testproof.template import TEMPLATE
+from redire.errors import Refused
+from redire.evidence import Evidence
+from redire.project import CONFIG, Project, find_root
+from redire.store import Store
+from redire.template import TEMPLATE
 
 
 class Parser(argparse.ArgumentParser):
@@ -20,7 +20,7 @@ class Parser(argparse.ArgumentParser):
 
 
 def parser() -> Parser:
-    p = Parser(prog="testproof", description=__doc__)
+    p = Parser(prog="redire", description=__doc__)
     p.add_argument("-C", dest="cwd", default=".", help="run as if started in this directory")
     sub = p.add_subparsers(dest="command", required=True, parser_class=Parser)
 

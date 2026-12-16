@@ -4,11 +4,11 @@ import json
 import sys
 from pathlib import Path
 
-from testproof import inline, runner
-from testproof.errors import Refused
-from testproof.project import Project, Suite, digest, git, matches
-from testproof.runner import EXCERPT, Test
-from testproof.store import Store
+from redire import inline, runner
+from redire.errors import Refused
+from redire.project import Project, Suite, digest, git, matches
+from redire.runner import EXCERPT, Test
+from redire.store import Store
 
 KILLED, SURVIVED, WRONG_TEST, NOT_RUN, TIMEOUT = "killed", "survived", "wrong-test", "not-run", "timeout"
 
@@ -44,7 +44,7 @@ class Evidence:
     def red_record(self) -> dict:
         found = self.last("red")
         if found is None:
-            raise Refused(f"group '{self.group}' has no red record; run 'testproof red' first", 1)
+            raise Refused(f"group '{self.group}' has no red record; run 'redire red' first", 1)
         return found
 
     def tests(self, mapping: list[dict]) -> dict[str, list[Test]]:
@@ -101,7 +101,7 @@ class Evidence:
         mapping = red["map"]
         changed = self._changed(red["material"], self.project.content(self.suites(mapping))[1])
         if changed:
-            raise Refused("tests changed since red; restore them, or run 'testproof red' again with --reason", 1,
+            raise Refused("tests changed since red; restore them, or run 'redire red' again with --reason", 1,
                           changed_tests=changed)
         mark = self.fingerprint(mapping)
         done = runner.run(self.project, [t for ts in self.tests(mapping).values() for t in ts])
@@ -264,7 +264,7 @@ class Evidence:
         plan = self._plan(plan_path, by_requirement)
         green = self.current_green()
         if green is None:
-            raise Refused("there is no green record for the current content; run 'testproof green' first", 1)
+            raise Refused("there is no green record for the current content; run 'redire green' first", 1)
         mark, everything = green["fingerprint"], [t for ts in by_requirement.values() for t in ts]
         limits = {name: max(60.0, 10 * s) for name, s in green["seconds"].items()}
         results = []
@@ -331,9 +331,9 @@ class Evidence:
         red, missing = self.last("red"), []
         green = self.current_green()
         if red is None:
-            missing.append({"what": "no-red", "detail": "run 'testproof red' first"})
+            missing.append({"what": "no-red", "detail": "run 'redire red' first"})
         elif red["map"] != mapping:
-            missing.append({"what": "map-differs", "detail": "the recorded evidence belongs to another map; run 'testproof red' with this one"})
+            missing.append({"what": "map-differs", "detail": "the recorded evidence belongs to another map; run 'redire red' with this one"})
         elif green is None:
             missing.append({"what": "no-green", "detail": "no passing run for the current content"})
         else:

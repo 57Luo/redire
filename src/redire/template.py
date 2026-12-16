@@ -1,5 +1,5 @@
 TEMPLATE = """\
-# testproof configuration. All paths are relative to this file and use forward slashes.
+# redire configuration. All paths are relative to this file and use forward slashes.
 #
 # run     the command that runs the tests. It is not passed to a shell. Placeholders:
 #           {files}   the test files of the group, relative to cwd
