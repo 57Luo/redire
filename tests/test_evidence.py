@@ -157,6 +157,20 @@ def test_already_green_test_needs_its_own_kill(py):
     assert [(m["what"], m["test"]) for m in out["missing"]] == [("never-red", "test_is_bool")]
 
 
+def test_red_caused_by_another_requirements_mutation_counts(py):
+    py.write("tests/test_impl.py", TESTS + "\n\ndef test_present_shows():\n    assert visible(False) is True\n")
+    py.write("src/impl.py", GOOD.replace("return not absent", "return True").replace("sum(items)", "None"))
+    mapping = [MAP[0], {"requirement": "total adds", "tests": MAP[1]["tests"] + [
+        {"suite": "py", "file": "tests/test_impl.py", "name": "test_present_shows"}]}]
+    assert [t["status"] for t in py.red(mapping)[1]["tests"]] == ["red", "red", "already-green"]
+    py.write("src/impl.py", GOOD)
+    py.green()
+    py.mutate([BREAK_TOTAL])
+    assert "never-red" in names(py.status()[1]["missing"])
+    py.mutate([BREAK_TOTAL, {**BREAK_VISIBLE, "replace": "return absent"}])
+    assert py.status()[1]["missing"] == []
+
+
 def test_skip_replaces_the_kills_and_shows_its_reason(py_green):
     assert py_green.run("skip", "--group", "g", "--reason", "rename only")[0] == 0
     code, out = py_green.status()

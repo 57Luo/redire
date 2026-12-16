@@ -176,13 +176,25 @@ class Evidence:
             raise ValueError(f"{item['file']} is not UTF-8 text") from None
         count = text.count(find) if find else 0
         if count != 1:
-            raise ValueError(f"'find' occurs {count} times in {item['file']}, it must occur once")
+            raise ValueError(f"'find' occurs {count} times in {item['file']}, it must occur once"
+                             + (self._hint(text, find) if count == 0 else ""))
         if find == replace:
             raise ValueError("the mutation changes nothing")
         start = text.index(find)
         if any(a < start + len(find) and start < b for a, b in inline.regions(suite.inline_tests, text)):
             raise ValueError("'find' is inside a test, not implementation code")
         return original, (text[:start] + replace + text[start + len(find):]).encode("utf-8")
+
+    @staticmethod
+    def _hint(text: str, find: str) -> str:
+        """The text of the file that differs from 'find' only in whitespace, if there is exactly one."""
+        kept = [i for i, c in enumerate(text) if not c.isspace()]
+        packed, wanted = "".join(text[i] for i in kept), "".join(find.split())
+        if not wanted or packed.count(wanted) != 1:
+            return ""
+        at = packed.index(wanted)
+        found = text[kept[at]:kept[at + len(wanted) - 1] + 1].replace("\r\n", "\n")
+        return f"; only the whitespace differs from this text: {found}"
 
     def _plan(self, path: str, requirements) -> list[dict]:
         plan = _load(path, "plan", {"id": str, "requirement": str, "file": str, "find": str, "replace": str, "intent": str})
@@ -238,7 +250,7 @@ class Evidence:
                 results.append({"id": item["id"], "requirement": item["requirement"], **verdict, "reused": False})
             else:
                 results.append({"id": item["id"], "requirement": item["requirement"], "reused": True,
-                                **{k: known[k] for k in ("result", "kind", "killed_by", "message", "output")}})
+                                **{k: known[k] for k in ("result", "kind", "killed_by", "message", "output", "failed")}})
         restored = self._confirm(mark, everything, limits)
         ok = restored and all(r["result"] == KILLED for r in results)
         answer = {"ok": ok, "results": results, "restored": restored}
@@ -249,7 +261,8 @@ class Evidence:
     @staticmethod
     def _classify(own: list[Test], done: runner.Run) -> dict:
         failed = [t for t in own if done.outcomes[t].status == "failed"]
-        verdict = {"result": SURVIVED, "kind": None, "killed_by": [t.name for t in failed], "message": "", "output": ""}
+        verdict = {"result": SURVIVED, "kind": None, "killed_by": [t.name for t in failed], "message": "", "output": "",
+                   "failed": [[t.suite, t.file, t.name] for t, o in done.outcomes.items() if o.status == "failed"]}
         if done.timed_out:
             return {**verdict, "result": TIMEOUT, "output": done.output}
         if failed:
@@ -324,17 +337,19 @@ class Evidence:
         if green is None:
             missing.append({"what": "no-green", "detail": "no passing green for the current content"})
         elif not skipped:
-            kills = [e for e in self.events if e["event"] == "mutation" and e["fingerprint"] == mark and e["result"] == KILLED]
+            tried = [e for e in self.events if e["event"] == "mutation" and e["fingerprint"] == mark]
+            kills = [e for e in tried if e["result"] == KILLED]
             for r in red["map"]:
                 if not any(k["requirement"] == r["requirement"] for k in kills):
                     missing.append({"what": "no-kill", "requirement": r["requirement"]})
-            caught = {(k["requirement"], name) for k in kills for name in k["killed_by"]}
+            # A test has been red whichever requirement the mutation was aimed at.
+            seen_red = {tuple(t) for e in tried for t in e["failed"]}
             passed_early = {(t["suite"], t["file"], t["name"]) for t in red["tests"] if t["status"] == "already-green"}
             for r in red["map"]:
                 for t in r["tests"]:
-                    if (t["suite"], t["file"], t["name"]) in passed_early and (r["requirement"], t["name"]) not in caught:
+                    if (t["suite"], t["file"], t["name"]) in passed_early - seen_red:
                         missing.append({"what": "never-red", "requirement": r["requirement"], "test": t["name"]})
-            if any(e["event"] == "mutation" and e["fingerprint"] == mark for e in self.events) and not self._confirmed(mark):
+            if tried and not self._confirmed(mark):
                 missing.append({"what": "not-confirmed", "detail": "mutate did not finish; run it again"})
         for event in self.open_mutations():
             missing.append({"what": "survivor", "id": event["id"], "result": event["result"],

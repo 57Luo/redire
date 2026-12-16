@@ -106,6 +106,12 @@ def test_invalid_plan_is_refused_before_anything_runs(py_green, change, problem)
     assert py_green.read("src/impl.py") == GOOD
 
 
+def test_wrong_whitespace_in_find_shows_the_text_of_the_file(py_green):
+    code, out = py_green.mutate([{**BREAK_VISIBLE, "find": "def visible( absent):\nreturn  not absent"}])
+    assert code == 2
+    assert "def visible(absent):\n    return not absent" in out["error"]
+
+
 def test_crlf_files_accept_plans_written_with_lf_and_keep_their_line_ends(py):
     py.red(MAP)
     crlf = GOOD.replace("\n", "\r\n")
