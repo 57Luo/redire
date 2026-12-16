@@ -42,6 +42,7 @@ class Project:
     def run(self, *args: str):
         done = subprocess.run(self.argv(*args), cwd=self.root, env=self.env(), capture_output=True,
                               text=True, encoding="utf-8", timeout=280)
+        self.stderr = done.stderr
         assert done.stdout.strip(), f"no output, exit {done.returncode}: {done.stderr}"
         return done.returncode, json.loads(done.stdout)
 
@@ -55,6 +56,16 @@ class Project:
     def mutate(self, plan):
         self.plan = plan
         return self.run("mutate", "--group", "g", "--plan", self.json("plan.json", plan))
+
+    def verify(self, plan=None, mapping=None):
+        """'redire run', by default with the map and the plan that were used last."""
+        self.plan = plan or self.plan
+        return self.run("run", "--group", "g", "--map", self.json("run-map.json", mapping or self.mapping),
+                        "--plan", self.json("plan.json", self.plan))
+
+    def records(self) -> list[dict]:
+        path = self.root / ".git" / "redire" / "groups" / "g.jsonl"
+        return [json.loads(line) for line in path.read_text(encoding="utf-8").split("\n") if line] if path.exists() else []
 
     def status(self, plan=None, mapping=None):
         """By default, judge the map and the plan that were used last."""

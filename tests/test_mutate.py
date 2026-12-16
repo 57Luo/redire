@@ -302,3 +302,50 @@ def test_blind_output_explains_why_nothing_ran(py_green):
     code, out = py_green.run("mutate", "--group", "g", "--plan", py_green.json("plan.json", plan), "--blind")
     assert out["results"][0]["result"] == "not-run"
     assert "never closed" in out["results"][0]["output"]
+
+
+def mutation_order(project, since=0):
+    return [e["id"] for e in project.records()[since:] if e["event"] == "mutation"]
+
+
+def test_item_that_was_not_caught_last_time_runs_first(py_green):
+    """After a test was added, the first result must answer whether it helped."""
+    weak = {**BREAK_VISIBLE, "id": "W", "replace": "return False"}
+    plan = [BREAK_VISIBLE, BREAK_TOTAL, weak]
+    assert [r["result"] for r in py_green.mutate(plan)[1]["results"]] == ["killed", "killed", "survived"]
+    assert mutation_order(py_green) == ["M1", "M2", "W"]
+    stronger = [{"requirement": "absent is hidden", "tests": MAP[0]["tests"] + [
+        {"suite": "py", "file": "tests/test_impl.py", "name": "test_present_shows"}]}, MAP[1]]
+    py_green.write("tests/test_impl.py", TESTS + "\n\ndef test_present_shows():\n    assert visible(False) is True\n")
+    assert py_green.red(stronger, "--reason", "survivor W")[0] == 0
+    assert py_green.green()[0] == 0
+    since = len(py_green.records())
+    code, out = py_green.mutate(plan)
+    assert code == 0
+    assert mutation_order(py_green, since) == ["W", "M1", "M2"]
+    assert [(r["id"], r["requirement"], r["killed_by"]) for r in out["results"]] == [
+        ("M1", "absent is hidden", ["test_absent_hides"]), ("M2", "total adds", ["test_total_adds"]),
+        ("W", "absent is hidden", ["test_present_shows"])]
+
+
+def test_result_of_an_interrupted_batch_still_decides_the_order(py_green):
+    """It is no evidence, but it tells which item is most likely to fail again."""
+    weak = {**BREAK_VISIBLE, "id": "W", "replace": "return False"}
+    process = start_hanging_mutation(py_green, first=weak)
+    process.kill()
+    process.wait(timeout=30)
+    assert py_green.run("recover")[0] == 0
+    since = len(py_green.records())
+    py_green.mutate([BREAK_VISIBLE, weak])
+    assert mutation_order(py_green, since) == ["W", "M1"]
+
+
+def test_progress_shows_each_result_at_once_and_no_test(py_green):
+    plan = [BREAK_VISIBLE, {**BREAK_VISIBLE, "id": "W", "find": "return sum(items)", "replace": "return 0"},
+            {**BREAK_VISIBLE, "id": "S", "replace": "return False"}]
+    py_green.run("mutate", "--group", "g", "--plan", py_green.json("plan.json", plan), "--blind")
+    shown = [py_green.stderr.index(text) for text in (
+        "M1: absence ignored", "M1: killed", "W: absence ignored", "W: wrong-test", "S: absence ignored", "S: survived")]
+    assert shown == sorted(shown)
+    for secret in ("test_absent_hides", "test_total_adds", "test_impl", "assert"):
+        assert secret not in py_green.stderr

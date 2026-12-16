@@ -44,6 +44,9 @@ def parser() -> Parser:
     status = add("status", "is every planned change caught by the mapped tests, on the current content?")
     status.add_argument("--map", required=True, help="JSON file: the requirements and tests to judge")
     status.add_argument("--plan", required=True, help="JSON file: the changes that must be caught")
+    run = add("run", "green, mutate and status in a row, stopping before any test when the input is wrong")
+    run.add_argument("--map", required=True, help="JSON file: the map that was recorded by red")
+    run.add_argument("--plan", required=True, help="JSON file: the changes that must be caught")
     add("recover", "restore the source after an interrupted mutate", group=False)
     return p
 
@@ -71,6 +74,7 @@ def execute(args) -> tuple[int, dict]:
             "red": lambda: evidence.red(args.map, args.reason),
             "green": evidence.green,
             "mutate": lambda: evidence.mutate(args.plan, args.blind),
+            "run": lambda: evidence.run(args.map, args.plan),
         }[args.command]()
 
 

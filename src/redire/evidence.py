@@ -117,7 +117,7 @@ class Evidence:
         return sorted(p for p in {*old, *new} if old.get(p) != new.get(p))
 
     def _mapping(self, path: str) -> list[dict]:
-        mapping = self._rows(_load(path, "map", {"requirement": str, "tests": list}))
+        mapping = self._read_map(path)
         names = [r["requirement"] for r in mapping]
         if len(set(names)) != len(names):
             raise Refused("the map lists a requirement twice")
@@ -131,6 +131,9 @@ class Evidence:
                 if t["file"] not in files or not matches(t["file"], patterns):
                     raise Refused(f"not a test file of suite '{suite.name}': {t['file']}")
         return mapping
+
+    def _read_map(self, path: str) -> list[dict]:
+        return self._rows(_load(path, "map", {"requirement": str, "tests": list}))
 
     @staticmethod
     def _rows(mapping: list[dict]) -> list[dict]:
@@ -268,11 +271,14 @@ class Evidence:
         mark, everything = green["fingerprint"], [t for ts in by_requirement.values() for t in ts]
         limits = {name: max(60.0, 10 * s) for name, s in green["seconds"].items()}
         results = []
+        # What was not caught last time, in a void batch too, runs first: it decides soonest whether a new test helps.
+        last = {e["key"]: e["result"] for e in self.events if e["event"] == "mutation"}
+        order = sorted(plan, key=lambda i: last.get(i["key"], KILLED) == KILLED)
         # Only a kill is reused. Any other result may have passed by now, so it is tried again.
         caught = {key: e for key, e in self.results(mark).items() if e["result"] == KILLED}
         if any(i["key"] not in caught for i in plan):
             self.record("batch", fingerprint=mark)
-        for number, item in enumerate(plan, 1):
+        for number, item in enumerate(order, 1):
             known = caught.get(item["key"])
             if known is None:
                 print(f"[{number}/{len(plan)}] {item['id']}: {item['intent']}", file=sys.stderr, flush=True)
@@ -283,10 +289,13 @@ class Evidence:
                     done = runner.run(self.project, [t for t in everything if t.suite in used], limits)
                 verdict = self._classify(own, done)
                 self.record("mutation", fingerprint=mark, **item, **verdict)
+                print(f"[{number}/{len(plan)}] {item['id']}: {verdict['result']}", file=sys.stderr, flush=True)
                 results.append({"id": item["id"], "requirement": item["requirement"], **verdict, "reused": False})
             else:
                 results.append({"id": item["id"], "requirement": item["requirement"], "reused": True,
                                 **{k: known[k] for k in ("result", "kind", "killed_by", "message", "output", "failed")}})
+        place = {item["id"]: n for n, item in enumerate(plan)}
+        results.sort(key=lambda r: place[r["id"]])
         restored = all(r["reused"] for r in results) or self._confirm(mark, everything, limits)
         ok = restored and all(r["result"] == KILLED for r in results)
         if blind:  # the records keep everything; output is kept only where it explains why nothing ran
@@ -327,7 +336,7 @@ class Evidence:
 
         Both files come from whoever asks. Nothing is inferred from what was planned earlier.
         """
-        mapping = self._rows(_load(map_path, "map", {"requirement": str, "tests": list}))
+        mapping = self._read_map(map_path)
         red, missing = self.last("red"), []
         green = self.current_green()
         if red is None:
@@ -355,3 +364,20 @@ class Evidence:
         notes = [{"what": "tests-changed", "files": e["changed_tests"], "reason": e["reason"]}
                  for e in self.events if e["event"] == "red" and e["changed_tests"]]
         return 1 if missing else 0, {"ok": not missing, "group": self.group, "missing": missing, "notes": notes}
+
+    # --- run -----------------------------------------------------------------------------------
+
+    def run(self, map_path: str, plan_path: str) -> tuple[int, dict]:
+        """green, mutate and status in a row. Wrong input is refused before any test runs."""
+        mapping = self._read_map(map_path)
+        if self.red_record()["map"] != mapping:
+            raise Refused("the red record belongs to another map; run 'redire red' with this one", 1)
+        self._plan(plan_path, [r["requirement"] for r in mapping])
+        answer = {"ok": False, "group": self.group, "green": {"ok": True, "reused": True}, "mutate": None, "status": None}
+        if self.current_green() is None:
+            code, answer["green"] = self.green()
+            if code:
+                return code, answer
+        answer["mutate"] = self.mutate(plan_path)[1]
+        code, answer["status"] = self.status(map_path, plan_path)
+        return code, {**answer, "ok": answer["status"]["ok"]}

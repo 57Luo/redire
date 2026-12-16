@@ -56,13 +56,11 @@ redire red --group sync --map map.json
 `group` 是一組一起驗收的需求，名稱自訂。
 編譯式語言要先放好介面骨架，測試才編譯得過。編譯失敗不算紅燈。
 
-**3. 寫實作，確認綠燈**
+**3. 寫實作，選改壞處，寫 `plan.json`**
 
 ```
-redire green --group sync
+redire view --group sync
 ```
-
-**4. 選改壞處，寫 `plan.json`**
 
 ```json
 [{"id": "M1",
@@ -73,13 +71,23 @@ redire green --group sync
   "intent": "忘記檢查目標端已存在"}]
 ```
 
+`view` 顯示實作改了什麼，不顯示測試。由沒看過測試的人或 agent 依它選改壞處，才不會專挑測試一定抓得到的地方。實作在 `red` 之前就存在時，`view` 沒有內容，改看需求與實作檔。
+
+**4. 取得完整判定**
+
 ```
-redire view   --group sync
-redire mutate --group sync --plan plan.json
-redire status --group sync --map map.json --plan plan.json
+redire run --group sync --map map.json --plan plan.json
 ```
 
-`view` 顯示實作改了什麼，不顯示測試。由沒看過測試的人或 agent 依它選改壞處，才不會專挑測試一定抓得到的地方。實作在 `red` 之前就存在時，`view` 沒有內容，改看需求與實作檔。
+`run` 依序執行 `green`、`mutate`、`status`，判定與分開執行相同。對照表或計畫有錯時，它在執行測試前就停止。
+有項目沒抓到時，補測試，執行 `redire red --group sync --map map.json --reason "補了什麼"`，再執行一次 `run`。`mutate` 會先跑上次沒抓到的項目，並在 stderr 逐項顯示結果。
+
+下列情況使用個別指令：
+
+- 還沒有 `plan.json`，只要確認測試通過：`green`。
+- 選改壞處的人不能看到測試內容：`mutate --blind`。`run` 需要對照表，所以沒有這個選項。
+- 只跑一部分改壞處：另存較短的計畫，交給 `mutate`。
+- 在 CI 或 hook 檢查既有的證據，不執行測試：`status`。
 
 `status` 只回答一件事：這份 `plan.json` 的每一項，是否都被這份 `map.json` 的測試抓到，而且是在目前的程式上。它不看先前計畫過什麼，所以兩份檔案要由驗收的一方保管。
 
@@ -117,7 +125,8 @@ redire status --group sync --map map.json --plan plan.json
 | `view [--context N]` | 顯示實作的變動，不含測試 |
 | `mutate --plan FILE [--blind]` | 逐項改壞、測試、還原。已抓到的項目不重跑。`--blind` 不輸出測試名稱與斷言訊息，給選改壞處、不該知道測試內容的人或 agent 用 |
 | `status --map FILE --plan FILE` | 計畫的每一項是否都被抓到 |
-| `recover` | `mutate` 被強制終止後，還原原始碼 |
+| `run --map FILE --plan FILE` | 依序執行 `green`、`mutate`、`status`，結束碼取自 `status`。`green` 不成立時停止。目前內容已有有效的 `green` 時直接沿用 |
+| `recover` | `mutate` 或 `run` 被強制終止後，還原原始碼 |
 
 除了 `init` 與 `recover`，每個指令都要 `--group`。
 
@@ -163,7 +172,7 @@ redire 每次寫檔都把修改時間往後移，只認報告中實際出現的�
 - 紀錄沒有被竄改。紀錄存在本機，能執行 redire 的人也能改寫它。需要防範時，由驗收的一方在自己的環境重跑。
 - 測試指令在 `red` 與 `green` 之間沒有改變。`redire.toml` 的變動要由驗收的一方審查。
 
-`mutate` 會暫時修改工作目錄的原始碼。執行期間不要編輯同一個專案。
+`mutate` 與 `run` 會暫時修改工作目錄的原始碼。執行期間不要編輯同一個專案。
 
 ## 名稱由來
 
