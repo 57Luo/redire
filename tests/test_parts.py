@@ -109,3 +109,29 @@ def test_core_names_no_language_or_framework():
     for path in SRC.glob("*.py"):
         if path.name not in ("readers.py", "inline.py", "template.py"):
             assert not names.search(path.read_text(encoding="utf-8")), path.name
+
+
+def outcome(*cases, others=()):
+    from testproof.runner import Test, _outcome
+    return _outcome(Test("s", "t.js", "a"), list(cases), "t.js", list(others)).status
+
+
+def test_result_that_the_report_places_in_another_file_is_not_used():
+    assert outcome(readers.Case("a", "passed", file="elsewhere.js")) == "not-run"
+    assert outcome(readers.Case("a", "passed", file="C:\\x\\t.js")) == "passed"
+
+
+def test_partly_skipped_parameters_are_not_a_pass():
+    assert outcome(readers.Case("a[0]", "passed"), readers.Case("a[1]", "skipped")) == "not-run"
+    assert outcome(readers.Case("a[0]", "failed"), readers.Case("a[1]", "skipped")) == "failed"
+
+
+@pytest.mark.parametrize("attribute", ["tokio::test", 'tokio::test(flavor = "multi_thread")', "rstest", "test_case(1)", "wasm_bindgen_test"])
+def test_rust_tests_outside_a_test_module_are_found(attribute):
+    text = f"fn real() {{}}\n#[{attribute}]\nasync fn check() {{ assert!(false); }}\n"
+    assert inline.without_tests("rust", text) == "fn real() {}\n\n"
+
+
+def test_rust_code_excluded_from_tests_is_implementation():
+    text = "#[cfg(not(test))]\nfn real() {}\n"
+    assert inline.without_tests("rust", text) == text

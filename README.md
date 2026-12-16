@@ -97,29 +97,32 @@ testproof status --group sync
 
 `killed` 的 `kind` 說明測試怎麼失敗：`assertion` 是斷言失敗，`error` 是程式拋出例外，`unknown` 是報告沒有足夠資訊。三者都算抓到。
 
-沒抓到的項目會一直列在 `status`。改用其他 id、從 `plan.json` 刪除、修改程式，都不會讓它消失。只有三種方式能結束它：
+沒抓到的項目會一直列在 `status`。改用其他 id、從 `plan.json` 刪除、重複或重排那段程式，都不會讓它消失。只有三種方式能結束它：
 
 - 補強測試後重跑，得到 `killed`。
-- 被改的那段程式已經不存在。
-- `testproof accept --group G --id M1 --reason "…"`，說明需求允許這種做法。
+- 被改的那段程式已經不存在。`status` 會在 `notes` 留下紀錄。
+- `testproof accept --group G --id M1 --reason "…"`，說明需求允許這種做法。`status` 會把它列為例外。
+
+`mutate` 最後會用還原後的原始碼再跑一次測試。沒有通過，或中途被中斷時，這一批結果全部作廢，下次重跑。清單很長時，分成多個 `plan.json` 分次執行。
 
 ## 指令
 
 | 指令 | 用途 |
 |---|---|
 | `init` | 產生設定檔 |
-| `red --map FILE [--reason TEXT]` | 記錄實作前的失敗。測試在上次 `red` 後有改動時，必須給 `--reason` |
+| `red --map FILE [--reason TEXT]` | 記錄實作前的失敗。測試在上次 `red` 後有改動時，必須給 `--reason`，而且先前的紅燈全部失效 |
 | `green` | 確認測試通過，且未被修改 |
 | `view [--context N]` | 顯示實作的變動，不含測試 |
-| `mutate --plan FILE` | 逐項改壞、測試、還原。已完成的項目不重跑，可分次執行 |
+| `mutate --plan FILE` | 逐項改壞、測試、還原。已確認的項目不重跑 |
 | `accept --id ID --reason TEXT` | 說明某個沒抓到的項目為何可以接受 |
-| `skip --reason TEXT` | 目前的內容不需要 `mutate`，例如純改名 |
+| `skip --reason TEXT` | 目前的內容不需要 `mutate`，例如純改名。`status` 會把它列為例外 |
 | `status` | 證據是否完整 |
 | `recover` | `mutate` 被強制終止後，還原原始碼 |
 
 除了 `init` 與 `recover`，每個指令都要 `--group`。
 
 每個指令輸出一個 JSON 物件。結束碼：0 成立，1 不成立，2 用法或環境錯誤。
+`status` 另有結束碼 3：證據有 `accept` 或 `skip` 造成的缺口，理由列在 `exceptions`，要由人判斷。自動化流程只把 0 當成通過。
 在 CI 或 hook 中，只要檢查 `testproof status` 的結束碼。紀錄存在本機的 `.git` 內，所以要在產生紀錄的同一個工作目錄檢查。
 
 ## 各測試框架的設定
@@ -154,7 +157,9 @@ testproof 每次寫檔都把修改時間往後移，只認報告中實際出現�
 
 - 改壞處選得好不好。紀錄會保留每一項改動，請抽查。
 - 沒有列在對照表的需求。
-- `accept` 與 `skip` 的理由是否合理。`status` 會列出全部理由。
+- `accept` 與 `skip` 的理由是否合理。`status` 會列出全部理由，並以結束碼 3 要求人判斷。
+- 整個專案沒有退化。它只看對照表列出的測試，完整的回歸測試要另外跑。
+- 紀錄沒有被竄改。紀錄存在本機，能執行 testproof 的人也能改寫它，或換一個 group 避開需求。需求清單要由驗收的一方核對。
 
 `mutate` 會暫時修改工作目錄的原始碼。執行期間不要編輯同一個專案。
 

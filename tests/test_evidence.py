@@ -101,14 +101,14 @@ def test_green_is_refused_when_shared_test_setup_was_added_after_red(py):
     assert out["changed_tests"] == ["tests/conftest.py"]
 
 
-def test_changed_tests_need_a_reason_and_keep_their_earlier_red(py_green):
+def test_changed_tests_need_a_reason_and_lose_their_earlier_red(py_green):
     py_green.write("tests/test_impl.py", TESTS + "\n\ndef test_empty_total():\n    assert total([]) == 0\n")
     grown = [MAP[0], {"requirement": "total adds", "tests": MAP[1]["tests"] + [
         {"suite": "py", "file": "tests/test_impl.py", "name": "test_empty_total"}]}]
     assert py_green.red(grown)[0] == 1
     code, out = py_green.red(grown, "--reason", "covers the empty list")
     assert code == 0
-    assert [t["status"] for t in out["tests"]] == ["red", "red", "already-green"]
+    assert [t["status"] for t in out["tests"]] == ["already-green"] * 3
     assert py_green.green()[0] == 0
     assert "covers the empty list" in str(py_green.status()[1]["notes"])
 
@@ -126,7 +126,7 @@ def test_status_is_ok_only_with_a_kill_for_every_requirement(py_green):
     assert code == 1
     assert [m["requirement"] for m in out["missing"]] == ["total adds"]
     py_green.mutate([BREAK_VISIBLE, BREAK_TOTAL])
-    assert py_green.status() == (0, {"ok": True, "group": "g", "missing": [], "notes": []})
+    assert py_green.status() == (0, {"ok": True, "group": "g", "missing": [], "exceptions": [], "notes": []})
 
 
 def test_status_expires_when_the_implementation_changes(py_green):
@@ -171,11 +171,29 @@ def test_red_caused_by_another_requirements_mutation_counts(py):
     assert py.status()[1]["missing"] == []
 
 
-def test_skip_replaces_the_kills_and_shows_its_reason(py_green):
+def test_skip_is_an_exception_and_not_evidence(py_green):
     assert py_green.run("skip", "--group", "g", "--reason", "rename only")[0] == 0
     code, out = py_green.status()
-    assert code == 0
-    assert "rename only" in str(out["notes"])
+    assert (code, out["ok"], out["missing"]) == (3, False, [])
+    assert "rename only" in str(out["exceptions"])
+
+
+def test_emptied_test_does_not_inherit_the_earlier_red(py_green):
+    """Once the implementation exists, only a mutation can show that a changed test still fails."""
+    py_green.write("tests/test_impl.py", TESTS.replace("assert total([1, 2]) == 3", "pass"))
+    both = [{"requirement": "r", "tests": MAP[0]["tests"] + MAP[1]["tests"]}]
+    code, out = py_green.red(both, "--reason", "edit")
+    assert [t["status"] for t in out["tests"]] == ["already-green", "already-green"]
+    py_green.green()
+    py_green.mutate([{**BREAK_VISIBLE, "requirement": "r"}])
+    code, out = py_green.status()
+    assert code == 1
+    assert [(m["what"], m["test"]) for m in out["missing"]] == [("never-red", "test_total_adds")]
+
+
+def test_red_is_kept_when_only_the_map_changes(py_green):
+    code, out = py_green.red([MAP[0]])
+    assert (code, out["tests"][0]["status"]) == (0, "red")
 
 
 def test_skip_needs_a_reason(py_green):

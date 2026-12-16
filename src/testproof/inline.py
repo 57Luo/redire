@@ -1,7 +1,9 @@
 """Find tests that share a file with the implementation. The only place that knows a language."""
 import re
 
-_RUST_ATTRIBUTE = re.compile(r"#\[\s*(?:cfg\(\s*(?:all\(\s*)?test\b|test\s*\])")
+# cfg(test), and any attribute whose last name marks a test: test, tokio::test, rstest, test_case, ...
+_RUST_ATTRIBUTE = re.compile(r"#\[\s*(?:cfg\(\s*(?:all\(\s*)?test\b"
+                             r"|(?:\w+\s*::\s*)*(?:test|rstest|test_\w+|\w+_test)\s*[\](])")
 _RUST_CHAR = re.compile(r"'(?:\\(?:u\{[^}]*\}|x..|.)|[^\\'])'", re.S)
 _RUST_RAW = re.compile(r'(?<![A-Za-z0-9_])[bc]?r(#*)"')
 _RUST_ITEM = re.compile(r"(?:pub|mod|fn|use|struct|enum|union|impl|static|const|type|trait|async|unsafe|extern|macro_rules|let)\b")

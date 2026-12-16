@@ -1,4 +1,7 @@
-"""Command line. Every command prints one JSON object. Exit codes: 0 yes, 1 no, 2 usage or environment."""
+"""Command line. Every command prints one JSON object.
+
+Exit codes: 0 yes, 1 no, 2 usage or environment, 3 status holds only with exceptions a person must judge.
+"""
 import argparse
 import json
 import sys

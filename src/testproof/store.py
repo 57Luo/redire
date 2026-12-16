@@ -91,6 +91,10 @@ class Store:
                 handle.write(data)
                 handle.flush()
                 os.fsync(handle.fileno())
+        if not target.is_file() or target.read_bytes() != original:
+            shutil.rmtree(self.backup, ignore_errors=True)
+            raise Refused(f"{path} was changed while mutate was running; nothing was overwritten. "
+                          "Run 'testproof green' and then mutate again", 1)
         os.replace(self.backup / "meta.tmp", self.backup / "meta.json")
         try:
             write_forward(target, changed)

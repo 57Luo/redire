@@ -35,8 +35,8 @@ def test_survived_blocks_status_until_accepted(py_green):
     assert [(m["what"], m["id"]) for m in out["missing"]] == [("survivor", "M1")]
     assert py_green.run("accept", "--group", "g", "--id", "M1", "--reason", "never shown is allowed")[0] == 0
     code, out = py_green.status()
-    assert code == 0
-    assert "never shown is allowed" in str(out["notes"])
+    assert (code, out["ok"], out["missing"]) == (3, False, [])
+    assert "never shown is allowed" in str(out["exceptions"])
 
 
 def test_survivor_cannot_be_dropped_by_reusing_its_id_or_by_new_evidence(py_green):
@@ -57,7 +57,7 @@ def test_survivor_is_resolved_by_a_stronger_test(py_green):
         {"suite": "py", "file": "tests/test_impl.py", "name": "test_present_shows"}]}, MAP[1]]
     py_green.red(grown, "--reason", "survivor M1")
     py_green.green()
-    code, out = py_green.mutate([weak, BREAK_TOTAL])
+    code, out = py_green.mutate([weak, {**BREAK_VISIBLE, "id": "K"}, BREAK_TOTAL])
     assert code == 0
     assert out["results"][0]["killed_by"] == ["test_present_shows"]
     assert py_green.status()[0] == 0
@@ -141,9 +141,9 @@ def test_same_size_change_within_the_same_second_is_executed(py_green):
     assert impl.stat().st_mtime >= ahead + 2, "mutating and restoring must each move the time forward"
 
 
-def start_hanging_mutation(project):
+def start_hanging_mutation(project, first=None):
     process = subprocess.Popen(
-        project.argv("mutate", "--group", "g", "--plan", project.json("plan.json", [
+        project.argv("mutate", "--group", "g", "--plan", project.json("plan.json", ([first] if first else []) + [
             {**BREAK_VISIBLE, "replace": "import time; time.sleep(8)"}])),
         cwd=project.root, env=project.env(), stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     deadline = time.monotonic() + 30
@@ -208,3 +208,79 @@ def test_failures_that_remain_on_the_restored_source_are_not_confirmed(py):
     code, out = py.status()
     assert code == 1
     assert "not-confirmed" in [m["what"] for m in out["missing"]]
+    # Repairing the cause does not turn the old results into evidence: they are run again.
+    py.write("data.txt", "ok")
+    code, out = py.mutate([BREAK_VISIBLE, BREAK_TOTAL])
+    assert code == 0
+    assert [r["reused"] for r in out["results"]] == [False, False]
+    assert py.status()[0] == 0
+
+
+def test_interrupted_batch_is_run_again(py_green):
+    process = start_hanging_mutation(py_green, first=BREAK_TOTAL)
+    process.kill()
+    process.wait(timeout=30)
+    py_green.run("recover")
+    code, out = py_green.mutate([BREAK_TOTAL])
+    assert (code, out["results"][0]["reused"]) == (0, False)
+
+
+@pytest.mark.parametrize("edit", [GOOD + "\n# return not absent\n", GOOD.replace("return not absent", "return  not absent")],
+                         ids=["repeated", "spaced"])
+def test_survivor_stays_when_its_place_is_only_harder_to_find(py_green, edit):
+    one(py_green, replace="return False")
+    py_green.write("src/impl.py", edit)
+    py_green.green()
+    assert "survivor" in [m["what"] for m in py_green.status()[1]["missing"]]
+
+
+def test_survivor_whose_code_is_gone_is_noted(py_green):
+    one(py_green, replace="return False")
+    py_green.write("src/impl.py", GOOD.replace("return not absent", "return absent is False"))
+    py_green.green()
+    code, out = py_green.status()
+    assert "survivor" not in [m["what"] for m in out["missing"]]
+    assert [(n["what"], n["id"]) for n in out["notes"]] == [("survivor-code-gone", "M1")]
+
+
+def test_mutation_that_no_longer_runs_does_not_clear_a_survivor(py_green):
+    weak = {**BREAK_VISIBLE, "replace": "return False"}
+    py_green.mutate([weak])
+    # The same change now meets a source that does not load.
+    py_green.write("src/impl.py", GOOD + "\n# edited\n")
+    py_green.green()
+    py_green.write("tests/test_impl.py", TESTS.replace("from impl import total, visible",
+                   "from impl import total, visible\nassert visible(False)"))
+    py_green.red(MAP, "--reason", "loads only with the right code")
+    py_green.green()
+    assert py_green.mutate([weak])[1]["results"][0]["result"] == "not-run"
+    assert "survivor" in [m["what"] for m in py_green.status()[1]["missing"]]
+
+
+def test_edit_saved_after_reading_is_not_overwritten(py):
+    """An editor saves between the moment the source is read and the moment it is mutated."""
+    from testproof.errors import Refused
+    from testproof.store import Store
+    store = Store(py.root)
+    py.write("src/impl.py", "NEW EDIT")
+    with pytest.raises(Refused, match="src/impl.py"):
+        with store.mutated("src/impl.py", GOOD.encode(), b"mutant"):
+            pytest.fail("the mutation must not be applied")
+    assert py.read("src/impl.py") == "NEW EDIT"
+    assert not store.interrupted()
+
+
+def test_link_out_of_the_project_is_not_mutated(py, tmp_path):
+    outside = tmp_path / "outside.py"
+    outside.write_text(GOOD)
+    link = py.root / "src" / "linked.py"
+    try:
+        link.symlink_to(outside)
+    except OSError:
+        pytest.skip("this system does not allow creating symbolic links")
+    py.red(MAP)
+    py.write("src/impl.py", GOOD)
+    py.green()
+    code, out = py.mutate([{**BREAK_VISIBLE, "file": "src/linked.py"}])
+    assert code == 2
+    assert "outside" in out["error"]

@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 
 from testproof.errors import Refused
 from testproof.project import Project, Suite
-from testproof.readers import FAILED, PASSED, READERS, SKIPPED, Case
+from testproof.readers import FAILED, READERS, SKIPPED, Case
 
 DEFAULT_LIMIT = 1800.0
 EXCERPT = 2000
@@ -97,12 +97,12 @@ def _outcome(test: Test, cases: list[Case], path: str, others: list[str]) -> Out
     found = [c for c in named if _names_file(c, path)]
     if not found:
         # Some reports do not say where a test is. Never take one that is known to be elsewhere.
-        found = [c for c in named if not any(_names_file(c, o) for o in others)]
+        found = [c for c in named if not c.file and not any(_names_file(c, o) for o in others)]
     for case in found:
         if case.status == FAILED:
             return Outcome("failed", case.kind, case.message.strip()[:EXCERPT])
-    if not found or any(c.status == SKIPPED for c in found) and not any(c.status == PASSED for c in found):
-        return Outcome("not-run")
+    if not found or any(c.status == SKIPPED for c in found):
+        return Outcome("not-run", message="skipped, at least in part" if found else "not in the report")
     return Outcome("passed")
 
 

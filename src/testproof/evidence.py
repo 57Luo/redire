@@ -83,7 +83,9 @@ class Evidence:
             raise Refused("tests changed since the last red; give --reason to record them as the new baseline", 1,
                           changed_tests=changed)
         reason = _reason(reason) if reason is not None else None
-        seen_red = {(t["suite"], t["file"], t["name"]) for t in previous["tests"] if t["status"] == "red"} if previous else set()
+        # The earlier red belongs to the earlier tests. Any change may have emptied one of them.
+        seen_red = {(t["suite"], t["file"], t["name"]) for t in previous["tests"] if t["status"] == "red"} \
+            if previous and not changed else set()
         done = runner.run(self.project, [t for ts in self.tests(mapping).values() for t in ts])
         tests = []
         for test, outcome in done.outcomes.items():
@@ -91,7 +93,7 @@ class Evidence:
             if outcome.status == "not-run":
                 row["status"] = NOT_RUN
             elif outcome.status == "passed":
-                # Red evidence is kept when the implementation exists by now.
+                # Unchanged tests keep their red when the implementation exists by now.
                 row["status"] = "red" if (test.suite, test.file, test.name) in seen_red else "already-green"
             tests.append(row)
         if any(t["status"] == NOT_RUN for t in tests):
@@ -166,6 +168,8 @@ class Evidence:
         suite = self.project.code_suite(item["file"])
         if suite is None:
             raise ValueError(f"{item['file']} is not implementation code of any suite")
+        if not (self.project.root / item["file"]).resolve().is_relative_to(self.project.root.resolve()):
+            raise ValueError(f"{item['file']} is a link to a file outside the project")
         original = (self.project.root / item["file"]).read_bytes()
         find, replace = item["find"], item["replace"]
         if b"\r\n" in original:
@@ -235,9 +239,11 @@ class Evidence:
         mark, everything = green["fingerprint"], [t for ts in by_requirement.values() for t in ts]
         limits = {name: max(60.0, 10 * s) for name, s in green["seconds"].items()}
         results = []
+        done_before = {e["key"]: e for e in self.confirmed_mutations() if e["fingerprint"] == mark}
+        if not self._confirmed(mark) or any(i["key"] not in done_before for i in plan):
+            self.record("batch", fingerprint=mark)
         for number, item in enumerate(plan, 1):
-            known = next((e for e in self.events if e["event"] == "mutation" and e["fingerprint"] == mark
-                          and e["key"] == item["key"]), None)
+            known = done_before.get(item["key"])
             if known is None:
                 print(f"[{number}/{len(plan)}] {item['id']}: {item['intent']}", file=sys.stderr, flush=True)
                 own = by_requirement[item["requirement"]]
@@ -279,9 +285,25 @@ class Evidence:
         for event in reversed(self.events):
             if event["event"] == "restored":
                 return event["ok"] and event["fingerprint"] == mark
-            if event["event"] == "mutation":
+            if event["event"] in ("mutation", "batch"):
                 return False
         return False
+
+    def confirmed_mutations(self) -> list[dict]:
+        """Mutations of the batches after which the tests passed on the restored source.
+
+        In any other batch something else may have failed the tests, so its kills prove nothing.
+        """
+        confirmed, batch = [], []
+        for event in self.events:
+            if event["event"] == "batch":
+                batch = []
+            elif event["event"] == "mutation":
+                batch.append(event)
+            elif event["event"] == "restored":
+                confirmed += batch if event["ok"] else []
+                batch = []
+        return confirmed
 
     def _confirm(self, mark: str, tests: list[Test], limits: dict) -> bool:
         if not self._confirmed(mark):
@@ -293,29 +315,40 @@ class Evidence:
 
     # --- decisions -----------------------------------------------------------------------------
 
-    def open_mutations(self) -> list[dict]:
-        """Mutations the tests did not catch, whatever was recorded after them.
+    def uncaught(self) -> dict[str, list[dict]]:
+        """Mutations the tests did not catch, by what became of them: open, accepted or gone.
 
-        They stay open when the content changes, until they are caught, accepted,
-        or no longer apply because the code they change is gone.
+        One stays open when the content changes or when it no longer runs. It ends when a
+        confirmed batch catches it, when it is accepted, or when the code it changes is gone.
         """
-        latest, accepted = {}, {e["key"] for e in self.events if e["event"] == "accept"}
+        confirmed, left = {id(e) for e in self.confirmed_mutations()}, {}
         for event in self.events:
             if event["event"] == "mutation":
-                latest[event["key"]] = event
-        found = []
-        for key, event in latest.items():
-            if event["result"] in OPEN and key not in accepted:
-                try:
-                    self._apply(event)
-                except ValueError:
-                    continue
-                found.append(event)
+                if event["result"] in OPEN:
+                    left[event["key"]] = event
+                elif event["result"] == KILLED and id(event) in confirmed:
+                    left.pop(event["key"], None)
+        accepted = {e["key"]: e for e in self.events if e["event"] == "accept"}
+        found = {"open": [], "accepted": [], "gone": []}
+        for key, event in left.items():
+            if not self._still_there(event):
+                found["gone"].append(event)
+            elif key in accepted:
+                found["accepted"].append(accepted[key])
+            else:
+                found["open"].append(event)
         return found
+
+    def _still_there(self, item: dict) -> bool:
+        """Whether the code of a mutation exists, even if repeated or spaced differently."""
+        if self.project.code_suite(item["file"]) is None:
+            return False
+        text = (self.project.root / item["file"]).read_text(encoding="utf-8", errors="replace")
+        return "".join(item["find"].split()) in "".join(text.split())
 
     def accept(self, ident: str, reason: str) -> tuple[int, dict]:
         reason = _reason(reason)
-        found = [e for e in self.open_mutations() if e["id"] == ident]
+        found = [e for e in self.uncaught()["open"] if e["id"] == ident]
         if not found:
             raise Refused(f"no open mutation with id '{ident}'", 1)
         for event in found:
@@ -330,14 +363,15 @@ class Evidence:
     def status(self) -> tuple[int, dict]:
         red, missing = self.last("red"), []
         if red is None:
-            return 1, {"ok": False, "group": self.group, "missing": [{"what": "no-red"}], "notes": []}
+            return 1, {"ok": False, "group": self.group, "missing": [{"what": "no-red"}],
+                       "exceptions": [], "notes": []}
         green = self.current_green()
         mark = green["fingerprint"] if green else None
         skipped = [e for e in self.events if e["event"] == "skip" and e["fingerprint"] == mark] if mark else []
         if green is None:
             missing.append({"what": "no-green", "detail": "no passing green for the current content"})
         elif not skipped:
-            tried = [e for e in self.events if e["event"] == "mutation" and e["fingerprint"] == mark]
+            tried = [e for e in self.confirmed_mutations() if e["fingerprint"] == mark]
             kills = [e for e in tried if e["result"] == KILLED]
             for r in red["map"]:
                 if not any(k["requirement"] == r["requirement"] for k in kills):
@@ -349,14 +383,18 @@ class Evidence:
                 for t in r["tests"]:
                     if (t["suite"], t["file"], t["name"]) in passed_early - seen_red:
                         missing.append({"what": "never-red", "requirement": r["requirement"], "test": t["name"]})
-            if tried and not self._confirmed(mark):
+            if not self._confirmed(mark) and any(e["event"] == "batch" and e["fingerprint"] == mark for e in self.events):
                 missing.append({"what": "not-confirmed", "detail": "mutate did not finish; run it again"})
-        for event in self.open_mutations():
+        uncaught = self.uncaught()
+        for event in uncaught["open"]:
             missing.append({"what": "survivor", "id": event["id"], "result": event["result"],
                             "requirement": event["requirement"], "intent": event["intent"]})
         notes = [{"what": "tests-changed", "files": e["changed_tests"], "reason": e["reason"]}
                  for e in self.events if e["event"] == "red" and e["changed_tests"]]
-        notes += [{"what": "accepted", "id": e["id"], "intent": e["intent"], "reason": e["reason"]}
-                  for e in self.events if e["event"] == "accept"]
-        notes += [{"what": "skipped", "reason": e["reason"]} for e in skipped]
-        return 1 if missing else 0, {"ok": not missing, "group": self.group, "missing": missing, "notes": notes}
+        notes += [{"what": "survivor-code-gone", "id": e["id"], "intent": e["intent"]} for e in uncaught["gone"]]
+        exceptions = [{"what": "accepted", "id": e["id"], "intent": e["intent"], "reason": e["reason"]}
+                      for e in uncaught["accepted"]]
+        exceptions += [{"what": "skipped", "reason": e["reason"]} for e in skipped]
+        return 1 if missing else 3 if exceptions else 0, {
+            "ok": not missing and not exceptions, "group": self.group,
+            "missing": missing, "exceptions": exceptions, "notes": notes}
