@@ -152,8 +152,32 @@ def test_unplaced_result_is_used_only_when_one_file_can_have_it():
 
 
 def test_partly_skipped_parameters_are_not_a_pass_but_a_failure_counts():
-    assert outcome(readers.Case("a[0]", "passed"), readers.Case("a[1]", "skipped")) == "not-run"
-    assert outcome(readers.Case("a[0]", "failed"), readers.Case("a[1]", "skipped")) == "failed"
+    assert outcome(*(readers.Case(f"a[{i}]", "passed", group="t") for i in "01")) == "passed"
+    assert outcome(readers.Case("a[0]", "passed", group="t"), readers.Case("a[1]", "skipped", group="t")) == "not-run"
+    assert outcome(readers.Case("a[0]", "failed", group="t"), readers.Case("a[1]", "skipped", group="t")) == "failed"
+
+
+@pytest.mark.parametrize("place", [{"file": "t.js", "group": "test"}, {"group": "t.js"}])
+def test_brackets_are_part_of_the_name_where_tests_have_titles(place):
+    other = readers.Case("a[legacy]", "failed", **place)
+    assert outcome(readers.Case("a", "passed", **place), other) == "passed"
+    assert outcome(other) == "not-run"
+
+
+def test_same_unit_test_name_in_two_binaries_is_ambiguous():
+    text = ("     Running unittests src/lib.rs (target/x)\ntest a ... FAILED\n"
+            "     Running unittests src/main.rs (target/y)\ntest a ... ok\n")
+    cases = readers.READERS["cargo"].read(text)
+    assert outcome(*cases, file="src/main.rs", known=["src/main.rs", "src/lib.rs"], unique=True) == "not-run"
+    assert outcome(cases[1], file="src/main.rs", known=["src/main.rs", "src/lib.rs"], unique=True) == "passed"
+
+
+def test_dart_reader_keeps_events_with_a_line_separator():
+    name = f"a{chr(0x2028)}b"
+    text = ('{"type":"suite","suite":{"id":0,"path":"t.dart"}}\n'
+            '{"type":"testStart","test":{"id":1,"name":"' + name + '","suiteID":0}}\n'
+            '{"type":"testDone","testID":1,"result":"success","skipped":false,"hidden":false}\n')
+    assert [(c.name, c.status) for c in readers.READERS["dart-json"].read(text)] == [(name, "passed")]
 
 
 @pytest.mark.parametrize("attribute", ["tokio::test", 'tokio::test(flavor = "multi_thread")', "rstest", "test_case(1)", "wasm_bindgen_test"])

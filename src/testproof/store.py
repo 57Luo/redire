@@ -12,7 +12,7 @@ from testproof.errors import Refused
 from testproof.project import digest, git
 
 # Raise this when evidence is judged differently. Records made under other rules are not used.
-RULES = 2
+RULES = 3
 
 if os.name == "nt":
     import msvcrt
@@ -61,7 +61,7 @@ class Store:
 
     def events(self, group: str) -> list[dict]:
         try:
-            lines = self._path(group).read_text(encoding="utf-8").splitlines()
+            lines = self._path(group).read_text(encoding="utf-8").split("\n")  # not splitlines: it also splits inside texts
         except FileNotFoundError:
             return []
         events = [json.loads(line) for line in lines if line]

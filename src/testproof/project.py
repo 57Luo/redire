@@ -102,11 +102,11 @@ class Project:
     def test_files(self, suite: Suite) -> list[str]:
         return [p for p in self.files() if matches(p, suite.tests)]
 
-    def code_suite(self, path: str) -> Suite | None:
-        """The suite for which the path is implementation code, or None."""
+    def code_suite(self, path: str, suites: list[Suite]) -> Suite | None:
+        """The one of these suites for which the path is implementation code, or None."""
         if path not in self.files() or any(matches(path, s.tests) for s in self.suites.values()):
             return None
-        return next((s for s in self.suites.values() if matches(path, s.code)), None)
+        return next((s for s in suites if matches(path, s.code)), None)
 
     def content(self, suites: list[Suite]) -> tuple[dict[str, str], dict[str, str]]:
         """Hashes of the implementation files and of the test material, by path."""

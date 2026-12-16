@@ -15,6 +15,7 @@ class Case:
     group: str | None = None  # class or module the report puts the test in
     kind: str | None = None   # assertion | error | unknown, for a failure
     message: str = ""
+    target: str | None = None  # the test binary, where names are unique only within one
 
 
 class Junit:
@@ -57,7 +58,7 @@ class DartJson:
 
     def read(self, text: str) -> list[Case]:
         suites, tests, cases = {}, {}, []
-        for line in text.splitlines():
+        for line in text.split("\n"):  # not splitlines: it also splits inside texts
             try:
                 event = json.loads(line)
             except ValueError:
@@ -84,20 +85,20 @@ class DartJson:
 
 class Cargo:
     merge_stderr = True  # the line naming the test binary goes to stderr
-    unique_names = True  # a unit test is named by its module path, the report has no file
+    unique_names = True  # a unit test is named by its module path within its binary, without a file
     _binary = re.compile(r"^\s+Running (unittests )?(\S+) \(")
     _test = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. (ok|FAILED|ignored)")
     _section = re.compile(r"^---- (.+?)(?: - should panic)? stdout ----$")
 
     def read(self, text: str) -> list[Case]:
-        cases, failed, current, file = [], {}, None, None
+        cases, failed, current, file, target = [], {}, None, None, None
         for line in text.splitlines():
             if m := self._binary.match(line):
-                file, failed, current = (None if m[1] else m[2]), {}, None
+                file, target, failed, current = (None if m[1] else m[2]), m[2], {}, None
             elif line.startswith("   Doc-tests "):
                 file, failed, current = None, {}, None
             elif m := self._test.match(line):
-                case = Case(m[1], {"ok": PASSED, "FAILED": FAILED, "ignored": SKIPPED}[m[2]], file)
+                case = Case(m[1], {"ok": PASSED, "FAILED": FAILED, "ignored": SKIPPED}[m[2]], file, target=target)
                 cases.append(case)
                 if case.status == FAILED:
                     case.kind = "unknown"

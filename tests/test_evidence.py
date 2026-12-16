@@ -1,7 +1,7 @@
 """red, green and status: what counts as evidence and when it expires."""
 import re
 
-from conftest import BREAK_TOTAL, BREAK_VISIBLE, GOOD, MAP, TESTS
+from conftest import BREAK_TOTAL, BREAK_VISIBLE, GOOD, MAP, STUB, TESTS
 
 
 def names(missing):
@@ -245,3 +245,48 @@ def test_view_shows_the_implementation_change_and_no_test(py):
     assert "+NEW = 1" in out["diff"]
     assert "test_absent_hides" not in str(out)
     assert out["requirements"] == ["absent is hidden", "total adds"]
+
+
+def test_green_from_before_the_latest_red_is_not_used(py_green):
+    """Another version's red must not complete the evidence of this one."""
+    emptied = TESTS.replace("assert total([1, 2]) == 3", "pass")
+    both = [{"requirement": "r", "tests": MAP[0]["tests"] + MAP[1]["tests"]}]
+    plan = [{**BREAK_VISIBLE, "requirement": "r"}]
+    py_green.write("tests/test_impl.py", emptied)
+    py_green.red(both, "--reason", "a")
+    py_green.green()
+    py_green.mutate(plan)
+    assert names(py_green.status()[1]["missing"]) == {"never-red"}
+    # Record a red for the full tests on the unfinished source, then come back.
+    py_green.write("tests/test_impl.py", TESTS)
+    py_green.write("src/impl.py", STUB)
+    assert [t["status"] for t in py_green.red(both, "--reason", "b")[1]["tests"]] == ["red", "red"]
+    py_green.write("tests/test_impl.py", emptied)
+    py_green.write("src/impl.py", GOOD)
+    assert py_green.green()[0] == 1
+    code, out = py_green.status()
+    assert (code, names(out["missing"])) == (1, {"no-green"})
+
+
+def test_red_by_a_mutation_outside_the_judged_plan_does_not_count(py):
+    py.write("src/impl.py", GOOD)
+    one = [{"requirement": "r", "tests": MAP[0]["tests"] + MAP[1]["tests"]}]
+    visible, total = ({**m, "requirement": "r"} for m in (BREAK_VISIBLE, BREAK_TOTAL))
+    py.red(one)
+    py.green()
+    py.mutate([visible, total])
+    assert py.status()[0] == 0
+    code, out = py.status(plan=[visible])
+    assert (code, [(m["what"], m["test"]) for m in out["missing"]]) == (1, [("never-red", "test_total_adds")])
+
+
+def test_line_separator_in_the_plan_does_not_break_the_records(py_green):
+    py_green.mutate([{**BREAK_VISIBLE, "intent": f"first{chr(0x2028)}second"}, BREAK_TOTAL])
+    assert py_green.status()[0] == 0
+
+
+def test_status_refuses_a_malformed_map(py_green):
+    py_green.mutate([BREAK_VISIBLE, BREAK_TOTAL])
+    code, out = py_green.status(mapping=[{**MAP[0], "tests": MAP[0]["tests"] + ["missing"]}, MAP[1]])
+    assert code == 2
+    assert "absent is hidden" in out["error"]

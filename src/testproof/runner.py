@@ -87,9 +87,14 @@ class Places:
             return self._path(case.file)
         if not case.group:
             return None
-        if PurePosixPath(case.group).suffix in {PurePosixPath(f).suffix for f in self.known}:
-            return self._path(case.group)
-        return self._dotted(case.group)
+        return self._path(case.group) if self._is_path(case.group) else self._dotted(case.group)
+
+    def _is_path(self, place: str) -> bool:
+        return PurePosixPath(place).suffix in {PurePosixPath(f).suffix for f in self.known}
+
+    def in_module(self, case: Case, path: str) -> bool:
+        """Whether the report puts the case in this file's module: its tests are functions, not titles."""
+        return bool(case.group) and not self._is_path(case.group) and self._dotted(case.group) == path
 
     def _path(self, place: str) -> str:
         if os.path.isabs(place):
@@ -130,20 +135,24 @@ class Places:
 
 
 def _has_name(case: Case, name: str) -> bool:
-    if case.name == name or case.name.startswith(name + "["):
-        return True
     dotted = name.replace("::", ".")
-    if "." not in dotted or not case.group:
-        return False
-    full = f"{case.group}.{case.name}"
-    return full.endswith("." + dotted) or f".{dotted}[" in full
+    return case.name == name or bool(case.group) and "." in dotted and f"{case.group}.{case.name}".endswith("." + dotted)
+
+
+def _parameters_of(case: Case, name: str) -> bool:
+    """Whether the case is one set of parameters, 'name[...]', of the test."""
+    return "[" in case.name and _has_name(Case(case.name.partition("[")[0], case.status, group=case.group), name)
 
 
 def outcome(test: Test, cases: list[Case], places: Places, unique_names: bool) -> Outcome:
-    named = [(c, places.of(c)) for c in cases if _has_name(c, test.name)]
+    # In a title the brackets are part of the name, so 'a[x]' is another test than 'a'.
+    named = [(c, places.of(c)) for c in cases if _has_name(c, test.name)
+             or _parameters_of(c, test.name) and places.in_module(c, test.file)]
     found = [c for c, place in named if place == test.file]
     if not found and (unique_names or set(places.ran) == {test.file}):
         found = [c for c, place in named if place is None]
+        if len({c.target for c in found}) > 1:
+            return Outcome("not-run", message="several test binaries have this name; use one suite for each")
     for case in found:
         if case.status == FAILED:
             return Outcome("failed", case.kind, case.message.strip()[:EXCERPT])

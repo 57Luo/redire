@@ -83,6 +83,25 @@ def test_only_a_caught_item_is_reused(py_green):
     assert one(py_green, **slow)[1]["reused"] is True
 
 
+def test_survivor_is_tried_again(py_green):
+    """Something outside the fingerprint can decide whether a test notices."""
+    weak = {**BREAK_VISIBLE, "replace": "import os; return os.path.exists('flag')"}
+    assert one(py_green, **weak)[1]["result"] == "survived"
+    py_green.write("flag", "")
+    code, result = one(py_green, **weak)
+    assert (code, result["result"], result["reused"]) == (0, "killed", False)
+
+
+def test_target_outside_the_mapped_suites_is_refused(py_green):
+    """Its content is not part of the fingerprint, so a later change would go unnoticed."""
+    py_green.write("other/lib.py", "V = 1\n")
+    py_green.write("testproof.toml", py_green.read("testproof.toml") +
+                   '\n[suite.other]\nrun = "x"\nformat = "junit"\ncode = ["other/**"]\ntests = ["other/tests/**"]\n')
+    code, out = py_green.mutate([{**BREAK_VISIBLE, "file": "other/lib.py", "find": "V = 1", "replace": "V = 2"}])
+    assert code == 2
+    assert "not implementation code" in out["error"]
+
+
 def test_mutate_is_refused_without_a_current_green(py_green):
     py_green.write("src/impl.py", GOOD + "\n# edited\n")
     code, out = py_green.mutate([BREAK_VISIBLE])

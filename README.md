@@ -137,6 +137,8 @@ testproof status --group sync --map map.json --plan plan.json
 - `run` 不經過 shell，所以不能用 `&&` 或管線。路徑用正斜線。
 - 一個 repo 可以有多個 `[suite.<name>]`，例如後端與前端各一個。用 `cwd` 指定執行目錄；設定檔與 JSON 內的路徑一律從專案根目錄算起。
 - 測試名稱要和報告一致。Vitest 與 Dart 的群組測試，名稱含群組名稱。
+- 跨套件的測試，把它會用到的共用實作也列入該套件的 `code`。改壞處只能選在對照表用到的套件範圍內。
+- 一個 crate 同時有 `lib.rs` 與 `main.rs` 時，各設一個套件，用 `--lib` 與 `--bin` 分開。同名測試出現在兩個執行檔時，工具不採用。
 - Rust 測試寫在實作檔內時，加上 `inline_tests = "rust"`。
 - 其他選項：`env = { NAME = "value" }`、`timeout = 秒數`。
 - `mutate` 的單項時限預設為 `green` 執行時間的 10 倍，最少 60 秒。

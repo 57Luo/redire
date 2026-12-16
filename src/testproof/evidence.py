@@ -117,30 +117,30 @@ class Evidence:
         return sorted(p for p in {*old, *new} if old.get(p) != new.get(p))
 
     def _mapping(self, path: str) -> list[dict]:
-        mapping = _load(path, "map", {"requirement": str, "tests": list})
+        mapping = self._rows(_load(path, "map", {"requirement": str, "tests": list}))
         names = [r["requirement"] for r in mapping]
         if len(set(names)) != len(names):
             raise Refused("the map lists a requirement twice")
-        suites = {s.name: s for s in self.suites(
-            [{"tests": [t if isinstance(t, dict) and "suite" in t else {"suite": "?"} for t in r["tests"]]} for r in mapping])}
-        files = set(self.project.files())
+        suites, files = {s.name: s for s in self.suites(mapping)}, set(self.project.files())
         for r in mapping:
             if not r["tests"]:
                 raise Refused(f"requirement '{r['requirement']}' has no test")
             for t in r["tests"]:
-                if not all(isinstance(t.get(k), str) and t[k] for k in ("file", "name")):
-                    raise Refused(f"a test of '{r['requirement']}' needs suite, file and name")
                 suite = suites[t["suite"]]
                 patterns = suite.tests + (suite.code if suite.inline_tests else [])
                 if t["file"] not in files or not matches(t["file"], patterns):
                     raise Refused(f"not a test file of suite '{suite.name}': {t['file']}")
-        return self._rows(mapping)
+        return mapping
 
     @staticmethod
     def _rows(mapping: list[dict]) -> list[dict]:
         """The map without extra keys, so that two maps can be compared."""
-        return [{"requirement": r["requirement"], "tests": [
-            {k: t.get(k) for k in ("suite", "file", "name")} for t in r["tests"] if isinstance(t, dict)]} for r in mapping]
+        for r in mapping:
+            for t in r["tests"]:
+                if not isinstance(t, dict) or not all(isinstance(t.get(k), str) and t[k] for k in ("suite", "file", "name")):
+                    raise Refused(f"a test of '{r['requirement']}' needs suite, file and name")
+        return [{"requirement": r["requirement"],
+                 "tests": [{k: t[k] for k in ("suite", "file", "name")} for t in r["tests"]]} for r in mapping]
 
     # --- view ----------------------------------------------------------------------------------
 
@@ -163,9 +163,10 @@ class Evidence:
 
     def _apply(self, item: dict) -> tuple[bytes, bytes]:
         """Original and changed content. Raises ValueError with the problem."""
-        suite = self.project.code_suite(item["file"])
+        # Only the mapped suites are in the fingerprint. Another file could change unnoticed later.
+        suite = self.project.code_suite(item["file"], self.suites(self.red_record()["map"]))
         if suite is None:
-            raise ValueError(f"{item['file']} is not implementation code of any suite")
+            raise ValueError(f"{item['file']} is not implementation code of a suite in the map")
         path = self.project.root / item["file"]
         if not path.resolve().is_relative_to(self.project.root.resolve()):
             raise ValueError(f"{item['file']} is a link to a file outside the project")
@@ -225,12 +226,17 @@ class Evidence:
         return digest(json.dumps([item[k] for k in ("requirement", "file", "find", "replace")]).encode("utf-8"))
 
     def current_green(self) -> dict | None:
-        """The green record of the current content, unless the tests failed on it since."""
+        """The green record of the current content, unless the tests failed on it since.
+
+        A green from before the latest red is not used: that red may belong to other tests,
+        and green is the step that compares them.
+        """
         red = self.last("red")
         if red is None:
             return None
         mark = self.fingerprint(red["map"])
-        runs = [e for e in self.events if e["event"] in ("green", "restored") and e["fingerprint"] == mark]
+        since = self.events[self.events.index(red):]
+        runs = [e for e in since if e["event"] in ("green", "restored") and e["fingerprint"] == mark]
         greens = [e for e in runs if e["event"] == "green"]
         return greens[-1] if greens and runs[-1]["ok"] else None
 
