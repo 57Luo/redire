@@ -1,0 +1,181 @@
+"""red, green and status: what counts as evidence and when it expires."""
+from conftest import BREAK_TOTAL, BREAK_VISIBLE, GOOD, MAP, TESTS
+
+
+def names(missing):
+    return {m["what"] for m in missing}
+
+
+def test_red_records_a_failing_test_with_its_reason(py):
+    code, out = py.red(MAP)
+    assert code == 0
+    assert [t["status"] for t in out["tests"]] == ["red", "red"]
+    assert "NotImplementedError" in out["tests"][0]["message"]
+
+
+def test_red_marks_a_test_that_passes_before_the_implementation(py):
+    py.write("src/impl.py", GOOD.replace("return sum(items)", "raise NotImplementedError"))
+    code, out = py.red(MAP)
+    assert code == 0
+    assert [t["status"] for t in out["tests"]] == ["already-green", "red"]
+
+
+def test_red_is_refused_when_the_tests_cannot_load(py):
+    py.write("src/impl.py", "def visible(absent:\n")
+    code, out = py.red(MAP)
+    assert code == 1
+    assert [t["status"] for t in out["tests"]] == ["not-run", "not-run"]
+    assert "never closed" in out["output"]
+    assert py.green()[0] == 1, "a refused red must leave no record that green accepts"
+
+
+def test_red_is_refused_for_a_test_name_that_does_not_exist(py):
+    wrong = [{"requirement": "r", "tests": [{"suite": "py", "file": "tests/test_impl.py", "name": "test_nope"}]}]
+    code, out = py.red(wrong)
+    assert code == 1
+    assert out["tests"][0]["status"] == "not-run"
+
+
+def test_a_skipped_test_is_not_evidence(py):
+    py.write("tests/test_impl.py", TESTS.replace("def test_absent", "import pytest\n\n\n@pytest.mark.skip\ndef test_absent"))
+    code, out = py.red(MAP)
+    assert code == 1
+    assert out["tests"][0]["status"] == "not-run"
+
+
+def test_same_test_name_in_another_file_is_not_mistaken_for_the_expected_one(py):
+    # Without this option pytest stops at the file that does not load and never reports the other one.
+    py.write("testproof.toml", py.read("testproof.toml").replace("{files}", "--continue-on-collection-errors tests"))
+    py.write("tests/test_other.py", "def test_absent_hides():\n    assert False\n")
+    py.write("src/impl.py", GOOD)
+    code, out = py.red(MAP)
+    assert code == 0
+    assert out["tests"][0]["status"] == "already-green"
+    # The expected file no longer loads; the other file still reports the same name.
+    py.write("src/impl.py", "def broken(:\n")
+    code, out = py.run("red", "--group", "h", "--map", py.json("map.json", MAP))
+    assert code == 1
+    assert out["tests"][0]["status"] == "not-run"
+
+
+def test_parametrized_test_fails_when_one_case_fails(py):
+    py.write("tests/test_impl.py", "import pytest\nfrom impl import total, visible\n\n\n"
+             "@pytest.mark.parametrize('a', [False, True])\ndef test_absent_hides(a):\n    assert visible(a) is (not a)\n\n\n"
+             "def test_total_adds():\n    assert total([1, 2]) == 3\n")
+    py.write("src/impl.py", GOOD.replace("return not absent", "return True"))
+    code, out = py.red(MAP)
+    assert code == 0
+    assert [t["status"] for t in out["tests"]] == ["red", "already-green"]
+
+
+def test_green_needs_a_red_record(py):
+    py.write("src/impl.py", GOOD)
+    code, out = py.green()
+    assert code == 1
+    assert "red" in out["error"]
+
+
+def test_green_fails_while_a_test_fails(py):
+    py.red(MAP)
+    py.write("src/impl.py", GOOD.replace("sum(items)", "0"))
+    code, out = py.green()
+    assert code == 1
+    assert [t["status"] for t in out["tests"]] == ["passed", "failed"]
+
+
+def test_green_is_refused_when_a_test_file_changed_after_red(py):
+    py.red(MAP)
+    py.write("src/impl.py", GOOD)
+    py.write("tests/test_impl.py", TESTS.replace("is False", "is not None"))
+    code, out = py.green()
+    assert code == 1
+    assert out["changed_tests"] == ["tests/test_impl.py"]
+
+
+def test_green_is_refused_when_shared_test_setup_was_added_after_red(py):
+    py.red(MAP)
+    py.write("src/impl.py", GOOD)
+    py.write("tests/conftest.py", "")
+    code, out = py.green()
+    assert code == 1
+    assert out["changed_tests"] == ["tests/conftest.py"]
+
+
+def test_changed_tests_need_a_reason_and_keep_their_earlier_red(py_green):
+    py_green.write("tests/test_impl.py", TESTS + "\n\ndef test_empty_total():\n    assert total([]) == 0\n")
+    grown = [MAP[0], {"requirement": "total adds", "tests": MAP[1]["tests"] + [
+        {"suite": "py", "file": "tests/test_impl.py", "name": "test_empty_total"}]}]
+    assert py_green.red(grown)[0] == 1
+    code, out = py_green.red(grown, "--reason", "covers the empty list")
+    assert code == 0
+    assert [t["status"] for t in out["tests"]] == ["red", "red", "already-green"]
+    assert py_green.green()[0] == 0
+    assert "covers the empty list" in str(py_green.status()[1]["notes"])
+
+
+def test_status_of_an_unknown_group_is_not_ok(py):
+    code, out = py.status()
+    assert code == 1
+    assert out["ok"] is False
+
+
+def test_status_is_ok_only_with_a_kill_for_every_requirement(py_green):
+    assert names(py_green.status()[1]["missing"]) == {"no-kill"}
+    py_green.mutate([BREAK_VISIBLE])
+    code, out = py_green.status()
+    assert code == 1
+    assert [m["requirement"] for m in out["missing"]] == ["total adds"]
+    py_green.mutate([BREAK_VISIBLE, BREAK_TOTAL])
+    assert py_green.status() == (0, {"ok": True, "group": "g", "missing": [], "notes": []})
+
+
+def test_status_expires_when_the_implementation_changes(py_green):
+    py_green.mutate([BREAK_VISIBLE, BREAK_TOTAL])
+    assert py_green.status()[0] == 0
+    py_green.write("src/impl.py", GOOD + "\n# edited\n")
+    code, out = py_green.status()
+    assert code == 1
+    assert "no-green" in names(out["missing"])
+
+
+def test_status_survives_a_change_outside_code_and_tests(py_green):
+    py_green.mutate([BREAK_VISIBLE, BREAK_TOTAL])
+    py_green.write("docs/notes.md", "hello")
+    assert py_green.status()[0] == 0
+
+
+def test_already_green_test_needs_its_own_kill(py):
+    two = [{"requirement": "absent is hidden", "tests": MAP[0]["tests"] + [
+        {"suite": "py", "file": "tests/test_impl.py", "name": "test_is_bool"}]}]
+    py.write("tests/test_impl.py", TESTS + "\n\ndef test_is_bool():\n    assert visible is not None\n")
+    assert [t["status"] for t in py.red(two)[1]["tests"]] == ["red", "already-green"]
+    py.write("src/impl.py", GOOD)
+    py.green()
+    assert py.mutate([BREAK_VISIBLE])[1]["results"][0]["result"] == "killed"
+    code, out = py.status()
+    assert code == 1
+    assert [(m["what"], m["test"]) for m in out["missing"]] == [("never-red", "test_is_bool")]
+
+
+def test_skip_replaces_the_kills_and_shows_its_reason(py_green):
+    assert py_green.run("skip", "--group", "g", "--reason", "rename only")[0] == 0
+    code, out = py_green.status()
+    assert code == 0
+    assert "rename only" in str(out["notes"])
+
+
+def test_skip_needs_a_reason(py_green):
+    assert py_green.run("skip", "--group", "g", "--reason", "  ")[0] == 2
+
+
+def test_view_shows_the_implementation_change_and_no_test(py):
+    py.red(MAP)
+    py.write("src/impl.py", GOOD)
+    py.write("src/extra.py", "NEW = 1\n")
+    code, out = py.run("view", "--group", "g")
+    assert code == 0
+    assert "+    return not absent" in out["diff"]
+    assert "-    raise NotImplementedError" in out["diff"]
+    assert "+NEW = 1" in out["diff"]
+    assert "test_absent_hides" not in str(out)
+    assert out["requirements"] == ["absent is hidden", "total adds"]

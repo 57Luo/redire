@@ -1,0 +1,169 @@
+# testproof
+
+你的測試全部通過，但它們真的守得住需求嗎？
+
+testproof 執行專案原有的測試指令，並留下三種證據：
+
+1. 實作還沒寫時，測試會失敗（`red`）。
+2. 實作完成後，測試會通過，而且測試沒被改過（`green`）。
+3. 把實作改壞，測試會轉紅（`mutate`）。
+
+它不綁語言，也不綁開發流程。人、agent 和 CI 都用同一組指令。
+
+## 安裝
+
+需要 Python 3.11 以上與 Git。沒有其他執行期依賴。
+
+```
+uv tool install git+<這個 repo 的網址>
+```
+
+## 快速上手
+
+以下用 Python 專案示範。
+
+**1. 產生設定檔**
+
+```
+testproof init
+```
+
+在專案根目錄產生 `testproof.toml`。改成你的測試指令與路徑後提交：
+
+```toml
+[suite.main]
+run = "python -m pytest {files} --junitxml={report}"
+format = "junit"
+code = ["src/**"]
+tests = ["tests/**"]
+```
+
+執行測試時產生的檔案（例如 `__pycache__/`）必須列在 `.gitignore`，否則會被當成專案內容的變動。
+
+**2. 先寫測試，再寫對照表 `map.json`**
+
+```json
+[{"requirement": "重試後目標端只有一份",
+  "tests": [{"suite": "main", "file": "tests/test_sync.py", "name": "test_retry_keeps_one_copy"}]}]
+```
+
+```
+testproof red --group sync --map map.json
+```
+
+`group` 是一組一起驗收的需求，名稱自訂。
+編譯式語言要先放好介面骨架，測試才編譯得過。編譯失敗不算紅燈。
+
+**3. 寫實作，確認綠燈**
+
+```
+testproof green --group sync
+```
+
+**4. 選改壞處，寫 `plan.json`**
+
+```json
+[{"id": "M1",
+  "requirement": "重試後目標端只有一份",
+  "file": "src/sync.py",
+  "find": "if exists(target):\n        return",
+  "replace": "pass",
+  "intent": "忘記檢查目標端已存在"}]
+```
+
+```
+testproof view   --group sync
+testproof mutate --group sync --plan plan.json
+testproof status --group sync
+```
+
+`view` 顯示實作改了什麼，不顯示測試。由沒看過測試的人或 agent 依它選改壞處，才不會專挑測試一定抓得到的地方。
+
+## 怎麼選改壞處
+
+- 從需求出發，問「最容易寫錯的方式是什麼」。
+- 改判斷條件、順序、狀態清除或失敗處理。不要只改顯示文字。
+- 一項只改一個判斷。`find` 在檔案中必須剛好出現一次。
+
+## 結果
+
+| 結果 | 意思 | 下一步 |
+|---|---|---|
+| `killed` | 該需求的測試轉紅 | 無 |
+| `survived` | 沒有測試發現 | 補測試、刪除無用的程式，或 `accept` |
+| `wrong-test` | 只有其他需求的測試發現 | 同上 |
+| `timeout` | 超過時限 | 同上 |
+| `not-run` | 改壞後無法編譯或載入，測試沒有執行 | 換一種改法 |
+
+`killed` 的 `kind` 說明測試怎麼失敗：`assertion` 是斷言失敗，`error` 是程式拋出例外，`unknown` 是報告沒有足夠資訊。三者都算抓到。
+
+沒抓到的項目會一直列在 `status`。改用其他 id、從 `plan.json` 刪除、修改程式，都不會讓它消失。只有三種方式能結束它：
+
+- 補強測試後重跑，得到 `killed`。
+- 被改的那段程式已經不存在。
+- `testproof accept --group G --id M1 --reason "…"`，說明需求允許這種做法。
+
+## 指令
+
+| 指令 | 用途 |
+|---|---|
+| `init` | 產生設定檔 |
+| `red --map FILE [--reason TEXT]` | 記錄實作前的失敗。測試在上次 `red` 後有改動時，必須給 `--reason` |
+| `green` | 確認測試通過，且未被修改 |
+| `view [--context N]` | 顯示實作的變動，不含測試 |
+| `mutate --plan FILE` | 逐項改壞、測試、還原。已完成的項目不重跑，可分次執行 |
+| `accept --id ID --reason TEXT` | 說明某個沒抓到的項目為何可以接受 |
+| `skip --reason TEXT` | 目前的內容不需要 `mutate`，例如純改名 |
+| `status` | 證據是否完整 |
+| `recover` | `mutate` 被強制終止後，還原原始碼 |
+
+除了 `init` 與 `recover`，每個指令都要 `--group`。
+
+每個指令輸出一個 JSON 物件。結束碼：0 成立，1 不成立，2 用法或環境錯誤。
+在 CI 或 hook 中，只要檢查 `testproof status` 的結束碼。紀錄存在本機的 `.git` 內，所以要在產生紀錄的同一個工作目錄檢查。
+
+## 各測試框架的設定
+
+| 框架 | `run` | `format` |
+|---|---|---|
+| pytest | `python -m pytest {files} --junitxml={report}` | `junit` |
+| Vitest | `npx vitest run {files} --reporter=junit --outputFile={report}` | `junit` |
+| node:test | `node --test --test-reporter=junit {files}` | `junit` |
+| Dart | `dart test {files} --reporter json` | `dart-json` |
+| Cargo | `cargo test --no-fail-fast -- --exact {names}` | `cargo` |
+
+- 以上五種在 Windows 11 上有自動測試。其他能輸出 JUnit XML 的框架只要改設定，但沒有測試過。
+- `flutter test --reporter json` 的格式與 Dart 相同，沒有測試過。
+- `run` 不經過 shell，所以不能用 `&&` 或管線。路徑用正斜線。
+- 一個 repo 可以有多個 `[suite.<name>]`，例如後端與前端各一個。用 `cwd` 指定執行目錄；設定檔與 JSON 內的路徑一律從專案根目錄算起。
+- 測試名稱要和報告一致。Vitest 與 Dart 的群組測試，名稱含群組名稱。
+- Rust 測試寫在實作檔內時，加上 `inline_tests = "rust"`。
+- 其他選項：`env = { NAME = "value" }`、`timeout = 秒數`。
+- `mutate` 的單項時限預設為 `green` 執行時間的 10 倍，最少 60 秒。
+
+## 為什麼不要手動改壞再還原
+
+- **Cargo**：還原時若保留舊的修改時間，Cargo 不會重新編譯，執行的仍是改壞的版本。
+- **Python**：改動前後的檔案大小與修改時間（秒）相同時，Python 執行的仍是舊版，看起來像測試沒抓到。
+- **編譯失敗看起來像測試失敗**：多數框架對兩者回報相同的結束碼。
+- **沒跑到測試看起來像通過**：node:test 與 Cargo 在沒有符合的測試時，結束碼是 0。
+
+testproof 每次寫檔都把修改時間往後移，只認報告中實際出現的測試，並在最後用還原後的原始碼再跑一次。
+
+## 它不保證什麼
+
+- 改壞處選得好不好。紀錄會保留每一項改動，請抽查。
+- 沒有列在對照表的需求。
+- `accept` 與 `skip` 的理由是否合理。`status` 會列出全部理由。
+
+`mutate` 會暫時修改工作目錄的原始碼。執行期間不要編輯同一個專案。
+
+## 開發
+
+```
+uv run pytest
+```
+
+缺少 Dart、Cargo 或 Node 時，對應的測試會略過。Vitest 測試會從 npm 下載套件。
+
+新增報告格式：在 `src/testproof/readers.py` 加一個讀取器，並在 `tests/test_runners.py` 加一個範例專案。其他檔案不得出現語言或框架名稱，有測試檢查。
