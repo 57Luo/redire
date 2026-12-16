@@ -160,6 +160,8 @@ testproof 每次寫檔都把修改時間往後移，只認報告中實際出現�
 
 ## 開發
 
+設計理由與判定規則見 [docs/design.md](docs/design.md)。
+
 ```
 uv run pytest
 ```
