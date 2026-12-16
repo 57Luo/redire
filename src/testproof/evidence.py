@@ -258,7 +258,7 @@ class Evidence:
                 batch = []
         return latest
 
-    def mutate(self, plan_path: str) -> tuple[int, dict]:
+    def mutate(self, plan_path: str, blind: bool = False) -> tuple[int, dict]:
         mapping = self.red_record()["map"]
         by_requirement = self.tests(mapping)
         plan = self._plan(plan_path, by_requirement)
@@ -289,6 +289,9 @@ class Evidence:
                                 **{k: known[k] for k in ("result", "kind", "killed_by", "message", "output", "failed")}})
         restored = all(r["reused"] for r in results) or self._confirm(mark, everything, limits)
         ok = restored and all(r["result"] == KILLED for r in results)
+        if blind:  # the records keep everything; output is kept only where it explains why nothing ran
+            shown = ("id", "requirement", "result", "reused")
+            results = [{k: r[k] for k in (*shown, "output") if k in shown or r["result"] == NOT_RUN} for r in results]
         answer = {"ok": ok, "results": results, "restored": restored}
         if not restored:
             answer["error"] = "the tests do not pass on the restored source; they are unstable, or the source changed meanwhile"

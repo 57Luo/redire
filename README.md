@@ -77,7 +77,7 @@ testproof mutate --group sync --plan plan.json
 testproof status --group sync --map map.json --plan plan.json
 ```
 
-`view` 顯示實作改了什麼，不顯示測試。由沒看過測試的人或 agent 依它選改壞處，才不會專挑測試一定抓得到的地方。
+`view` 顯示實作改了什麼，不顯示測試。由沒看過測試的人或 agent 依它選改壞處，才不會專挑測試一定抓得到的地方。實作在 `red` 之前就存在時，`view` 沒有內容，改看需求與實作檔。
 
 `status` 只回答一件事：這份 `plan.json` 的每一項，是否都被這份 `map.json` 的測試抓到，而且是在目前的程式上。它不看先前計畫過什麼，所以兩份檔案要由驗收的一方保管。
 
@@ -113,7 +113,7 @@ testproof status --group sync --map map.json --plan plan.json
 | `red --map FILE [--reason TEXT]` | 記錄實作前的失敗。測試在上次 `red` 後有改動時，必須給 `--reason`，而且先前的紅燈全部失效 |
 | `green` | 確認測試通過，且未被修改 |
 | `view [--context N]` | 顯示實作的變動，不含測試 |
-| `mutate --plan FILE` | 逐項改壞、測試、還原。已抓到的項目不重跑 |
+| `mutate --plan FILE [--blind]` | 逐項改壞、測試、還原。已抓到的項目不重跑。`--blind` 不輸出測試名稱與斷言訊息，給選改壞處、不該知道測試內容的人或 agent 用 |
 | `status --map FILE --plan FILE` | 計畫的每一項是否都被抓到 |
 | `recover` | `mutate` 被強制終止後，還原原始碼 |
 

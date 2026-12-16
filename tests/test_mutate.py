@@ -280,3 +280,25 @@ def test_file_with_a_second_hard_link_is_not_mutated(py_green, tmp_path):
     code, out = py_green.mutate([BREAK_VISIBLE])
     assert code == 2
     assert "hard link" in out["error"]
+
+
+def test_blind_output_shows_results_without_the_tests(py_green):
+    """Whoever chooses the faults reads this output and must not learn what the tests assert."""
+    plan = [BREAK_VISIBLE, {**BREAK_VISIBLE, "id": "W", "find": "return sum(items)", "replace": "return 0"},
+            {**BREAK_VISIBLE, "id": "S", "replace": "return False"}]
+    py_green.plan = plan
+    code, out = py_green.run("mutate", "--group", "g", "--plan", py_green.json("plan.json", plan), "--blind")
+    assert code == 1
+    assert [(r["id"], r["result"]) for r in out["results"]] == [("M1", "killed"), ("W", "wrong-test"), ("S", "survived")]
+    assert out["restored"] is True
+    for secret in ("test_absent_hides", "test_total_adds", "test_impl", "assert"):
+        assert secret not in str(out)
+    # The record stays complete for the one who judges.
+    assert py_green.mutate([BREAK_VISIBLE])[1]["results"][0]["killed_by"] == ["test_absent_hides"]
+
+
+def test_blind_output_explains_why_nothing_ran(py_green):
+    plan = [{**BREAK_VISIBLE, "replace": "return ("}]
+    code, out = py_green.run("mutate", "--group", "g", "--plan", py_green.json("plan.json", plan), "--blind")
+    assert out["results"][0]["result"] == "not-run"
+    assert "never closed" in out["results"][0]["output"]

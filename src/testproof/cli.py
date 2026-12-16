@@ -39,6 +39,8 @@ def parser() -> Parser:
     view.add_argument("--context", type=int, default=10, help="unchanged lines around a change (default 10)")
     mutate = add("mutate", "break the code as planned, one change at a time, and see whether the tests notice")
     mutate.add_argument("--plan", required=True, help="JSON file: the changes to try")
+    mutate.add_argument("--blind", action="store_true",
+                        help="leave test names and messages out of the output, for a reader who must not know the tests")
     status = add("status", "is every planned change caught by the mapped tests, on the current content?")
     status.add_argument("--map", required=True, help="JSON file: the requirements and tests to judge")
     status.add_argument("--plan", required=True, help="JSON file: the changes that must be caught")
@@ -68,7 +70,7 @@ def execute(args) -> tuple[int, dict]:
         return {
             "red": lambda: evidence.red(args.map, args.reason),
             "green": evidence.green,
-            "mutate": lambda: evidence.mutate(args.plan),
+            "mutate": lambda: evidence.mutate(args.plan, args.blind),
         }[args.command]()
 
 
