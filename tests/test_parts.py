@@ -111,17 +111,47 @@ def test_core_names_no_language_or_framework():
             assert not names.search(path.read_text(encoding="utf-8")), path.name
 
 
-def outcome(*cases, others=()):
-    from testproof.runner import Test, _outcome
-    return _outcome(Test("s", "t.js", "a"), list(cases), "t.js", list(others)).status
+def outcome(*cases, file="t.js", known=("t.js",), cwd=".", unique=False):
+    from testproof.runner import Places, Test, outcome
+    places = Places(Path("C:/p") if __import__("os").name == "nt" else Path("/p"), cwd, list(known))
+    return outcome(Test("s", file, "a"), list(cases), places, unique).status
 
 
-def test_result_that_the_report_places_in_another_file_is_not_used():
-    assert outcome(readers.Case("a", "passed", file="elsewhere.js")) == "not-run"
-    assert outcome(readers.Case("a", "passed", file="C:\\x\\t.js")) == "passed"
+@pytest.mark.parametrize("place, file, known, cwd, expected", [
+    ("t.js", "t.js", ["t.js", "other/t.js"], ".", "passed"),
+    ("other/t.js", "t.js", ["t.js", "other/t.js"], ".", "not-run"),
+    ("elsewhere.js", "t.js", ["t.js"], ".", "not-run"),
+    ("test/t.js", "web/test/t.js", ["web/test/t.js", "test/t.js"], "web", "passed"),
+    ("test/t.js", "test/t.js", ["web/test/t.js", "test/t.js"], "web", "not-run"),
+    ("t.js", "a/t.js", ["a/t.js"], ".", "passed"),
+    ("t.js", "a/t.js", ["a/t.js", "b/t.js"], ".", "not-run"),
+])
+def test_place_in_the_report_decides_the_file(place, file, known, cwd, expected):
+    assert outcome(readers.Case("a", "passed", file=place), file=file, known=known, cwd=cwd) == expected
 
 
-def test_partly_skipped_parameters_are_not_a_pass():
+def test_explicit_file_wins_over_the_group():
+    assert outcome(readers.Case("a", "passed", file="elsewhere.js", group="t.js")) == "not-run"
+
+
+@pytest.mark.parametrize("group, file, expected", [
+    ("tests.test_a", "tests/test_a.py", "passed"), ("tests.test_a.TestX", "tests/test_a.py", "passed"),
+    ("api.tests.test_a", "tests/test_a.py", "not-run"), ("test_a", "tests/test_a.py", "passed"),
+    ("tests.test_ab", "tests/test_a.py", "not-run")])
+def test_dotted_group_decides_the_file(group, file, expected):
+    known = ["tests/test_a.py", "tests/test_ab.py", "api/tests/test_a.py"]
+    known = known[:2] if group == "test_a" else known
+    assert outcome(readers.Case("a", "passed", group=group), file=file, known=known) == expected
+
+
+def test_unplaced_result_is_used_only_when_one_file_can_have_it():
+    case = readers.Case("a", "passed", group="suite title")
+    assert outcome(case) == "passed"
+    assert outcome(case, known=["t.js", "u.js"]) == "not-run"
+    assert outcome(case, known=["t.js", "u.js"], unique=True) == "passed"
+
+
+def test_partly_skipped_parameters_are_not_a_pass_but_a_failure_counts():
     assert outcome(readers.Case("a[0]", "passed"), readers.Case("a[1]", "skipped")) == "not-run"
     assert outcome(readers.Case("a[0]", "failed"), readers.Case("a[1]", "skipped")) == "failed"
 

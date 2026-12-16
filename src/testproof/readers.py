@@ -19,6 +19,7 @@ class Case:
 
 class Junit:
     merge_stderr = False
+    unique_names = False
     _control = re.compile("[\x00-\x08\x0b\x0c\x0e-\x1f]")
     _assertion = re.compile(r"AssertionError|ERR_ASSERTION|DID NOT RAISE|^assert\b", re.M)
     _error = re.compile(r"\b\w*(?:Error|Exception)\b")
@@ -52,6 +53,7 @@ class Junit:
 
 class DartJson:
     merge_stderr = False
+    unique_names = False
 
     def read(self, text: str) -> list[Case]:
         suites, tests, cases = {}, {}, []
@@ -82,6 +84,7 @@ class DartJson:
 
 class Cargo:
     merge_stderr = True  # the line naming the test binary goes to stderr
+    unique_names = True  # a unit test is named by its module path, the report has no file
     _binary = re.compile(r"^\s+Running (unittests )?(\S+) \(")
     _test = re.compile(r"^test (.+?)(?: - should panic)? \.\.\. (ok|FAILED|ignored)")
     _section = re.compile(r"^---- (.+?)(?: - should panic)? stdout ----$")

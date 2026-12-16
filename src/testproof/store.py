@@ -11,6 +11,9 @@ from urllib.parse import quote
 from testproof.errors import Refused
 from testproof.project import digest, git
 
+# Raise this when evidence is judged differently. Records made under other rules are not used.
+RULES = 2
+
 if os.name == "nt":
     import msvcrt
 
@@ -58,14 +61,16 @@ class Store:
 
     def events(self, group: str) -> list[dict]:
         try:
-            return [json.loads(line) for line in self._path(group).read_text(encoding="utf-8").splitlines() if line]
+            lines = self._path(group).read_text(encoding="utf-8").splitlines()
         except FileNotFoundError:
             return []
+        events = [json.loads(line) for line in lines if line]
+        return [e for e in events if e.get("rules") == RULES]
 
     def append(self, group: str, event: dict) -> None:
         path = self._path(group)
         path.parent.mkdir(parents=True, exist_ok=True)
-        stamped = {"at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **event}
+        stamped = {"rules": RULES, "at": datetime.now(timezone.utc).isoformat(timespec="seconds"), **event}
         with path.open("a", encoding="utf-8", newline="\n") as handle:
             handle.write(json.dumps(stamped, ensure_ascii=False) + "\n")
             handle.flush()

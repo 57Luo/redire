@@ -66,20 +66,67 @@ def _stop_tree(process: subprocess.Popen) -> None:
     process.wait(timeout=30)
 
 
-def _same(a: str, b: str) -> bool:
-    return a.casefold() == b.casefold() if os.name == "nt" else a == b
+class Places:
+    """Find the test file that a report means. Paths are relative to the project root.
 
+    A report names a file relative to the suite's cwd, to the root, or to some directory
+    in between, and sometimes only as a dotted module name. A place that fits no known
+    file, or several, is never taken for the expected one.
+    """
 
-def _names_file(case: Case, path: str) -> bool:
-    """Whether the report places the case in the file. path is relative to the suite's cwd."""
-    for place in filter(None, (case.file, case.group)):
-        place = place.replace("\\", "/")
-        if _same(place, path) or _same(place[-len(path) - 1:], "/" + path):
-            return True
-    if case.group and not case.file:
-        dotted = str(PurePosixPath(path).with_suffix("")).replace("/", ".")
-        return f".{case.group}.".find(f".{dotted}.") >= 0
-    return False
+    UNKNOWN = ""
+
+    def __init__(self, root: Path, cwd: str, known: list[str], ran: list[str] | None = None):
+        self.root, self.known, self.ran = root, known, known if ran is None else ran
+        base = PurePosixPath(cwd.replace("\\", "/")).as_posix()
+        self.base = "" if base == "." else base + "/"
+
+    def of(self, case: Case) -> str | None:
+        """The file, UNKNOWN for a place that identifies no single file, None for no place at all."""
+        if case.file:
+            return self._path(case.file)
+        if not case.group:
+            return None
+        if PurePosixPath(case.group).suffix in {PurePosixPath(f).suffix for f in self.known}:
+            return self._path(case.group)
+        return self._dotted(case.group)
+
+    def _path(self, place: str) -> str:
+        if os.path.isabs(place):
+            try:
+                place = Path(place).resolve().relative_to(self.root.resolve()).as_posix()
+            except ValueError:
+                return self.UNKNOWN
+            return self._one(lambda f: self._fold(f) == self._fold(place))
+        place = self._fold(os.path.normpath(place).replace("\\", "/"))
+        return (self._one(lambda f: self._fold(f) == self._fold(self.base) + place)
+                or self._one(lambda f: self._fold(f) == place)
+                or self._one(lambda f: self._fold(f).endswith("/" + place)))
+
+    def _dotted(self, group: str) -> str | None:
+        def fits(name: str) -> bool:
+            return f"{group}.".startswith(name + ".")
+
+        def module(path: str) -> str:
+            return str(PurePosixPath(path).with_suffix("")).replace("/", ".")
+
+        local = {f: module(f[len(self.base):]) for f in self.known if f.startswith(self.base)}
+        full = {f: module(f) for f in self.known}
+        for names in (local, full):
+            found = [f for f, name in names.items() if fits(name)]
+            if found:
+                return found[0] if len(found) == 1 else self.UNKNOWN
+        found = [f for f, name in full.items()
+                 if any(fits(name[i + 1:]) for i, c in enumerate(name) if c == ".")]
+        return None if not found else found[0] if len(found) == 1 else self.UNKNOWN
+
+    def _one(self, test) -> str:
+        found = [f for f in self.known if test(f)]
+        return found[0] if len(found) == 1 else self.UNKNOWN
+
+    @staticmethod
+    def _fold(path: str) -> str:
+        return path.casefold() if os.name == "nt" else path
 
 
 def _has_name(case: Case, name: str) -> bool:
@@ -92,17 +139,19 @@ def _has_name(case: Case, name: str) -> bool:
     return full.endswith("." + dotted) or f".{dotted}[" in full
 
 
-def _outcome(test: Test, cases: list[Case], path: str, others: list[str]) -> Outcome:
-    named = [c for c in cases if _has_name(c, test.name)]
-    found = [c for c in named if _names_file(c, path)]
-    if not found:
-        # Some reports do not say where a test is. Never take one that is known to be elsewhere.
-        found = [c for c in named if not c.file and not any(_names_file(c, o) for o in others)]
+def outcome(test: Test, cases: list[Case], places: Places, unique_names: bool) -> Outcome:
+    named = [(c, places.of(c)) for c in cases if _has_name(c, test.name)]
+    found = [c for c, place in named if place == test.file]
+    if not found and (unique_names or set(places.ran) == {test.file}):
+        found = [c for c, place in named if place is None]
     for case in found:
         if case.status == FAILED:
             return Outcome("failed", case.kind, case.message.strip()[:EXCERPT])
-    if not found or any(c.status == SKIPPED for c in found):
-        return Outcome("not-run", message="skipped, at least in part" if found else "not in the report")
+    if any(c.status == SKIPPED for c in found):
+        return Outcome("not-run", message="skipped, at least in part")
+    if not found:
+        return Outcome("not-run", message="the report has this name, but not clearly for this file" if named
+                       else "not in the report")
     return Outcome("passed")
 
 
@@ -146,12 +195,8 @@ def _run_suite(project: Project, suite: Suite, tests: list[Test], limit: float, 
     result.timed_out |= timed_out
     result.output += (stdout + stderr)[-EXCERPT:]
     cases = [] if timed_out else reader.read(text)
-    base = suite.cwd.strip("./")
-
-    def relative(path: str) -> str:
-        return path[len(base) + 1:] if base and path.startswith(base + "/") else path
-
-    known = {relative(p) for p in project.test_files(suite)}
+    mapped = sorted({t.file for t in tests})
+    known = sorted({*project.test_files(suite), *mapped})
+    places = Places(project.root, suite.cwd, known, mapped if "{files}" in suite.run else known)
     for test in tests:
-        path = relative(test.file)
-        result.outcomes[test] = _outcome(test, cases, path, sorted(known - {path}))
+        result.outcomes[test] = outcome(test, cases, places, reader.unique_names)

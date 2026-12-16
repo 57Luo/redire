@@ -11,8 +11,6 @@ from testproof.runner import EXCERPT, Test
 from testproof.store import Store
 
 KILLED, SURVIVED, WRONG_TEST, NOT_RUN, TIMEOUT = "killed", "survived", "wrong-test", "not-run", "timeout"
-# A mutation that did not run says nothing about the tests, so it needs no answer.
-OPEN = (SURVIVED, WRONG_TEST, TIMEOUT)
 
 
 def _load(path: str, what: str, fields: dict[str, type]) -> list[dict]:
@@ -27,12 +25,6 @@ def _load(path: str, what: str, fields: dict[str, type]) -> list[dict]:
             if not isinstance(item, dict) or not isinstance(item.get(key), kind):
                 raise Refused(f"the {what} needs '{key}' in every item: {json.dumps(item, ensure_ascii=False)[:200]}")
     return value
-
-
-def _reason(text: str) -> str:
-    if not text.strip():
-        raise Refused("--reason must say why")
-    return text.strip()
 
 
 class Evidence:
@@ -82,7 +74,8 @@ class Evidence:
         if changed and reason is None:
             raise Refused("tests changed since the last red; give --reason to record them as the new baseline", 1,
                           changed_tests=changed)
-        reason = _reason(reason) if reason is not None else None
+        if reason is not None and not reason.strip():
+            raise Refused("--reason must say why")
         # The earlier red belongs to the earlier tests. Any change may have emptied one of them.
         seen_red = {(t["suite"], t["file"], t["name"]) for t in previous["tests"] if t["status"] == "red"} \
             if previous and not changed else set()
@@ -99,7 +92,7 @@ class Evidence:
         if any(t["status"] == NOT_RUN for t in tests):
             return 1, {"ok": False, "tests": tests, "timed_out": done.timed_out, "output": done.output,
                        "error": "some tests are not in the report: the name is wrong, or the code does not build or load"}
-        self.record("red", map=mapping, material=material, tests=tests, reason=reason if changed else None,
+        self.record("red", map=mapping, material=material, tests=tests, reason=reason.strip() if changed else None,
                     changed_tests=changed, snapshot=previous["snapshot"] if previous else self.project.snapshot(code))
         return 0, {"ok": True, "tests": tests}
 
@@ -141,8 +134,13 @@ class Evidence:
                 patterns = suite.tests + (suite.code if suite.inline_tests else [])
                 if t["file"] not in files or not matches(t["file"], patterns):
                     raise Refused(f"not a test file of suite '{suite.name}': {t['file']}")
-        return [{"requirement": r["requirement"],
-                 "tests": [{k: t[k] for k in ("suite", "file", "name")} for t in r["tests"]]} for r in mapping]
+        return self._rows(mapping)
+
+    @staticmethod
+    def _rows(mapping: list[dict]) -> list[dict]:
+        """The map without extra keys, so that two maps can be compared."""
+        return [{"requirement": r["requirement"], "tests": [
+            {k: t.get(k) for k in ("suite", "file", "name")} for t in r["tests"] if isinstance(t, dict)]} for r in mapping]
 
     # --- view ----------------------------------------------------------------------------------
 
@@ -168,9 +166,12 @@ class Evidence:
         suite = self.project.code_suite(item["file"])
         if suite is None:
             raise ValueError(f"{item['file']} is not implementation code of any suite")
-        if not (self.project.root / item["file"]).resolve().is_relative_to(self.project.root.resolve()):
+        path = self.project.root / item["file"]
+        if not path.resolve().is_relative_to(self.project.root.resolve()):
             raise ValueError(f"{item['file']} is a link to a file outside the project")
-        original = (self.project.root / item["file"]).read_bytes()
+        if path.stat().st_nlink > 1:
+            raise ValueError(f"{item['file']} has another hard link, whose content would change as well")
+        original = path.read_bytes()
         find, replace = item["find"], item["replace"]
         if b"\r\n" in original:
             find, replace = (t.replace("\r\n", "\n").replace("\n", "\r\n") for t in (find, replace))
@@ -200,7 +201,7 @@ class Evidence:
         found = text[kept[at]:kept[at + len(wanted) - 1] + 1].replace("\r\n", "\n")
         return f"; only the whitespace differs from this text: {found}"
 
-    def _plan(self, path: str, requirements) -> list[dict]:
+    def _plan(self, path: str, requirements, code: int = 2) -> list[dict]:
         plan = _load(path, "plan", {"id": str, "requirement": str, "file": str, "find": str, "replace": str, "intent": str})
         problems, ids = [], set()
         for item in plan:
@@ -214,7 +215,7 @@ class Evidence:
             except ValueError as e:
                 problems.append(f"{item['id']}: {e}")
         if problems:
-            raise Refused("the plan is refused, nothing was run. " + "; ".join(problems))
+            raise Refused("the plan does not fit the current code, nothing was run. " + "; ".join(problems), code)
         keys = ("id", "requirement", "file", "find", "replace", "intent")
         return [{**{k: i[k] for k in keys}, "key": self._key(i)} for i in plan]
 
@@ -224,10 +225,32 @@ class Evidence:
         return digest(json.dumps([item[k] for k in ("requirement", "file", "find", "replace")]).encode("utf-8"))
 
     def current_green(self) -> dict | None:
-        red, green = self.last("red"), self.last("green")
-        if red and green and green["ok"] and green["fingerprint"] == self.fingerprint(red["map"]):
-            return green
-        return None
+        """The green record of the current content, unless the tests failed on it since."""
+        red = self.last("red")
+        if red is None:
+            return None
+        mark = self.fingerprint(red["map"])
+        runs = [e for e in self.events if e["event"] in ("green", "restored") and e["fingerprint"] == mark]
+        greens = [e for e in runs if e["event"] == "green"]
+        return greens[-1] if greens and runs[-1]["ok"] else None
+
+    def results(self, mark: str) -> dict[str, dict]:
+        """The latest result of every mutation on this content, by what the mutation does.
+
+        Only batches after which the tests passed on the restored source count. In any other
+        batch something else may have failed the tests, so its kills prove nothing.
+        """
+        latest, batch = {}, []
+        for event in self.events:
+            if event["event"] == "batch":
+                batch = []
+            elif event["event"] == "mutation" and event["fingerprint"] == mark:
+                batch.append(event)
+            elif event["event"] == "restored":
+                if event["ok"]:
+                    latest.update({e["key"]: e for e in batch})
+                batch = []
+        return latest
 
     def mutate(self, plan_path: str) -> tuple[int, dict]:
         mapping = self.red_record()["map"]
@@ -239,11 +262,12 @@ class Evidence:
         mark, everything = green["fingerprint"], [t for ts in by_requirement.values() for t in ts]
         limits = {name: max(60.0, 10 * s) for name, s in green["seconds"].items()}
         results = []
-        done_before = {e["key"]: e for e in self.confirmed_mutations() if e["fingerprint"] == mark}
-        if not self._confirmed(mark) or any(i["key"] not in done_before for i in plan):
+        # Only a kill is reused. Any other result may have passed by now, so it is tried again.
+        caught = {key: e for key, e in self.results(mark).items() if e["result"] == KILLED}
+        if any(i["key"] not in caught for i in plan):
             self.record("batch", fingerprint=mark)
         for number, item in enumerate(plan, 1):
-            known = done_before.get(item["key"])
+            known = caught.get(item["key"])
             if known is None:
                 print(f"[{number}/{len(plan)}] {item['id']}: {item['intent']}", file=sys.stderr, flush=True)
                 own = by_requirement[item["requirement"]]
@@ -257,7 +281,7 @@ class Evidence:
             else:
                 results.append({"id": item["id"], "requirement": item["requirement"], "reused": True,
                                 **{k: known[k] for k in ("result", "kind", "killed_by", "message", "output", "failed")}})
-        restored = self._confirm(mark, everything, limits)
+        restored = all(r["reused"] for r in results) or self._confirm(mark, everything, limits)
         ok = restored and all(r["result"] == KILLED for r in results)
         answer = {"ok": ok, "results": results, "restored": restored}
         if not restored:
@@ -280,121 +304,45 @@ class Evidence:
         others = [f"{t.name}: {o.message}" for t, o in done.outcomes.items() if o.status == "failed"]
         return {**verdict, "result": WRONG_TEST, "message": "\n".join(others)[:EXCERPT]} if others else verdict
 
-    def _confirmed(self, mark: str) -> bool:
-        """Whether the tests passed on the restored source after the last mutation."""
-        for event in reversed(self.events):
-            if event["event"] == "restored":
-                return event["ok"] and event["fingerprint"] == mark
-            if event["event"] in ("mutation", "batch"):
-                return False
-        return False
-
-    def confirmed_mutations(self) -> list[dict]:
-        """Mutations of the batches after which the tests passed on the restored source.
-
-        In any other batch something else may have failed the tests, so its kills prove nothing.
-        """
-        confirmed, batch = [], []
-        for event in self.events:
-            if event["event"] == "batch":
-                batch = []
-            elif event["event"] == "mutation":
-                batch.append(event)
-            elif event["event"] == "restored":
-                confirmed += batch if event["ok"] else []
-                batch = []
-        return confirmed
-
     def _confirm(self, mark: str, tests: list[Test], limits: dict) -> bool:
-        if not self._confirmed(mark):
-            done = runner.run(self.project, tests, limits)
-            ok = all(o.status == "passed" for o in done.outcomes.values())
-            same = self.fingerprint(self.red_record()["map"]) == mark
-            self.record("restored", fingerprint=mark, ok=ok and same)
-        return self._confirmed(mark)
+        done = runner.run(self.project, tests, limits)
+        passed = all(o.status == "passed" for o in done.outcomes.values())
+        ok = passed and self.fingerprint(self.red_record()["map"]) == mark
+        self.record("restored", fingerprint=mark, ok=ok)
+        return ok
 
-    # --- decisions -----------------------------------------------------------------------------
+    # --- status --------------------------------------------------------------------------------
 
-    def uncaught(self) -> dict[str, list[dict]]:
-        """Mutations the tests did not catch, by what became of them: open, accepted or gone.
+    def status(self, map_path: str, plan_path: str) -> tuple[int, dict]:
+        """Is every item of this plan caught, by the tests of this map, on the current content?
 
-        One stays open when the content changes or when it no longer runs. It ends when a
-        confirmed batch catches it, when it is accepted, or when the code it changes is gone.
+        Both files come from whoever asks. Nothing is inferred from what was planned earlier.
         """
-        confirmed, left = {id(e) for e in self.confirmed_mutations()}, {}
-        for event in self.events:
-            if event["event"] == "mutation":
-                if event["result"] in OPEN:
-                    left[event["key"]] = event
-                elif event["result"] == KILLED and id(event) in confirmed:
-                    left.pop(event["key"], None)
-        accepted = {e["key"]: e for e in self.events if e["event"] == "accept"}
-        found = {"open": [], "accepted": [], "gone": []}
-        for key, event in left.items():
-            if not self._still_there(event):
-                found["gone"].append(event)
-            elif key in accepted:
-                found["accepted"].append(accepted[key])
-            else:
-                found["open"].append(event)
-        return found
-
-    def _still_there(self, item: dict) -> bool:
-        """Whether the code of a mutation exists, even if repeated or spaced differently."""
-        if self.project.code_suite(item["file"]) is None:
-            return False
-        text = (self.project.root / item["file"]).read_text(encoding="utf-8", errors="replace")
-        return "".join(item["find"].split()) in "".join(text.split())
-
-    def accept(self, ident: str, reason: str) -> tuple[int, dict]:
-        reason = _reason(reason)
-        found = [e for e in self.uncaught()["open"] if e["id"] == ident]
-        if not found:
-            raise Refused(f"no open mutation with id '{ident}'", 1)
-        for event in found:
-            self.record("accept", id=ident, key=event["key"], result=event["result"], intent=event["intent"], reason=reason)
-        return 0, {"ok": True, "accepted": len(found)}
-
-    def skip(self, reason: str) -> tuple[int, dict]:
-        mapping, reason = self.red_record()["map"], _reason(reason)
-        self.record("skip", fingerprint=self.fingerprint(mapping), reason=reason)
-        return 0, {"ok": True}
-
-    def status(self) -> tuple[int, dict]:
+        mapping = self._rows(_load(map_path, "map", {"requirement": str, "tests": list}))
         red, missing = self.last("red"), []
-        if red is None:
-            return 1, {"ok": False, "group": self.group, "missing": [{"what": "no-red"}],
-                       "exceptions": [], "notes": []}
         green = self.current_green()
-        mark = green["fingerprint"] if green else None
-        skipped = [e for e in self.events if e["event"] == "skip" and e["fingerprint"] == mark] if mark else []
-        if green is None:
-            missing.append({"what": "no-green", "detail": "no passing green for the current content"})
-        elif not skipped:
-            tried = [e for e in self.confirmed_mutations() if e["fingerprint"] == mark]
-            kills = [e for e in tried if e["result"] == KILLED]
-            for r in red["map"]:
-                if not any(k["requirement"] == r["requirement"] for k in kills):
-                    missing.append({"what": "no-kill", "requirement": r["requirement"]})
+        if red is None:
+            missing.append({"what": "no-red", "detail": "run 'testproof red' first"})
+        elif red["map"] != mapping:
+            missing.append({"what": "map-differs", "detail": "the recorded evidence belongs to another map; run 'testproof red' with this one"})
+        elif green is None:
+            missing.append({"what": "no-green", "detail": "no passing run for the current content"})
+        else:
+            results = self.results(green["fingerprint"])
+            plan = self._plan(plan_path, [r["requirement"] for r in mapping], code=1)
+            for item in plan:
+                found = results.get(item["key"])
+                if found is None or found["result"] != KILLED:
+                    missing.append({"what": "not-caught", "id": item["id"], "requirement": item["requirement"],
+                                    "intent": item["intent"], "result": found["result"] if found else None})
+            planned = {i["requirement"] for i in plan}
+            missing += [{"what": "no-mutation", "requirement": r["requirement"]}
+                        for r in mapping if r["requirement"] not in planned]
             # A test has been red whichever requirement the mutation was aimed at.
-            seen_red = {tuple(t) for e in tried for t in e["failed"]}
-            passed_early = {(t["suite"], t["file"], t["name"]) for t in red["tests"] if t["status"] == "already-green"}
-            for r in red["map"]:
-                for t in r["tests"]:
-                    if (t["suite"], t["file"], t["name"]) in passed_early - seen_red:
-                        missing.append({"what": "never-red", "requirement": r["requirement"], "test": t["name"]})
-            if not self._confirmed(mark) and any(e["event"] == "batch" and e["fingerprint"] == mark for e in self.events):
-                missing.append({"what": "not-confirmed", "detail": "mutate did not finish; run it again"})
-        uncaught = self.uncaught()
-        for event in uncaught["open"]:
-            missing.append({"what": "survivor", "id": event["id"], "result": event["result"],
-                            "requirement": event["requirement"], "intent": event["intent"]})
+            seen_red = {tuple(t) for i in plan if i["key"] in results for t in results[i["key"]]["failed"]}
+            seen_red |= {(t["suite"], t["file"], t["name"]) for t in red["tests"] if t["status"] == "red"}
+            missing += [{"what": "never-red", "requirement": r["requirement"], "test": t["name"]}
+                        for r in mapping for t in r["tests"] if (t["suite"], t["file"], t["name"]) not in seen_red]
         notes = [{"what": "tests-changed", "files": e["changed_tests"], "reason": e["reason"]}
                  for e in self.events if e["event"] == "red" and e["changed_tests"]]
-        notes += [{"what": "survivor-code-gone", "id": e["id"], "intent": e["intent"]} for e in uncaught["gone"]]
-        exceptions = [{"what": "accepted", "id": e["id"], "intent": e["intent"], "reason": e["reason"]}
-                      for e in uncaught["accepted"]]
-        exceptions += [{"what": "skipped", "reason": e["reason"]} for e in skipped]
-        return 1 if missing else 3 if exceptions else 0, {
-            "ok": not missing and not exceptions, "group": self.group,
-            "missing": missing, "exceptions": exceptions, "notes": notes}
+        return 1 if missing else 0, {"ok": not missing, "group": self.group, "missing": missing, "notes": notes}

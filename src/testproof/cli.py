@@ -1,6 +1,6 @@
 """Command line. Every command prints one JSON object.
 
-Exit codes: 0 yes, 1 no, 2 usage or environment, 3 status holds only with exceptions a person must judge.
+Exit codes: 0 yes, 1 no, 2 usage or environment.
 """
 import argparse
 import json
@@ -39,11 +39,9 @@ def parser() -> Parser:
     view.add_argument("--context", type=int, default=10, help="unchanged lines around a change (default 10)")
     mutate = add("mutate", "break the code as planned, one change at a time, and see whether the tests notice")
     mutate.add_argument("--plan", required=True, help="JSON file: the changes to try")
-    accept = add("accept", "answer a mutation that was not caught: the requirement allows it")
-    accept.add_argument("--id", required=True)
-    accept.add_argument("--reason", required=True)
-    add("skip", "this group needs no mutation, for example a pure rename").add_argument("--reason", required=True)
-    add("status", "is the evidence complete for the current content?")
+    status = add("status", "is every planned change caught by the mapped tests, on the current content?")
+    status.add_argument("--map", required=True, help="JSON file: the requirements and tests to judge")
+    status.add_argument("--plan", required=True, help="JSON file: the changes that must be caught")
     add("recover", "restore the source after an interrupted mutate", group=False)
     return p
 
@@ -63,7 +61,7 @@ def execute(args) -> tuple[int, dict]:
     project = Project(root)
     if args.command in ("status", "view"):
         evidence = Evidence(project, store, args.group)
-        return evidence.status() if args.command == "status" else evidence.view(args.context)
+        return evidence.status(args.map, args.plan) if args.command == "status" else evidence.view(args.context)
     with store.lock():
         store.refuse_if_interrupted()
         evidence = Evidence(project, store, args.group)
@@ -71,8 +69,6 @@ def execute(args) -> tuple[int, dict]:
             "red": lambda: evidence.red(args.map, args.reason),
             "green": evidence.green,
             "mutate": lambda: evidence.mutate(args.plan),
-            "accept": lambda: evidence.accept(args.id, args.reason),
-            "skip": lambda: evidence.skip(args.reason),
         }[args.command]()
 
 

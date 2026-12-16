@@ -25,42 +25,29 @@ def test_killed_by_an_exception_is_marked_as_error(py_green):
     assert (code, result["result"], result["kind"]) == (0, "killed", "error")
 
 
-def test_survived_blocks_status_until_accepted(py_green):
-    weak = {"find": "return not absent", "replace": "return False"}
-    code, result = one(py_green, **weak)
-    assert (code, result["result"]) == (1, "survived")
-    py_green.mutate([{**BREAK_VISIBLE, "id": "K"}, BREAK_TOTAL])
-    code, out = py_green.status()
-    assert code == 1
-    assert [(m["what"], m["id"]) for m in out["missing"]] == [("survivor", "M1")]
-    assert py_green.run("accept", "--group", "g", "--id", "M1", "--reason", "never shown is allowed")[0] == 0
-    code, out = py_green.status()
-    assert (code, out["ok"], out["missing"]) == (3, False, [])
-    assert "never shown is allowed" in str(out["exceptions"])
+def test_survivor_blocks_status_until_a_stronger_test_catches_it(py_green):
+    weak = {**BREAK_VISIBLE, "id": "W", "replace": "return False"}
+    plan = [weak, BREAK_VISIBLE, BREAK_TOTAL]
+    code, out = py_green.mutate(plan)
+    assert (code, out["results"][0]["result"]) == (1, "survived")
+    assert [(m["what"], m["id"], m["result"]) for m in py_green.status()[1]["missing"]] == [("not-caught", "W", "survived")]
 
-
-def test_survivor_cannot_be_dropped_by_reusing_its_id_or_by_new_evidence(py_green):
-    one(py_green, replace="return False")
-    py_green.mutate([BREAK_VISIBLE, BREAK_TOTAL])  # same id M1, easier to catch
-    assert [m["what"] for m in py_green.status()[1]["missing"]] == ["survivor"]
-    py_green.write("src/impl.py", GOOD + "\n# edited\n")
-    py_green.green()
-    py_green.mutate([BREAK_VISIBLE, BREAK_TOTAL])
-    assert [m["what"] for m in py_green.status()[1]["missing"]] == ["survivor"]
-
-
-def test_survivor_is_resolved_by_a_stronger_test(py_green):
-    weak = {**BREAK_VISIBLE, "replace": "return False"}
-    py_green.mutate([weak])
-    py_green.write("tests/test_impl.py", TESTS + "\n\ndef test_present_shows():\n    assert visible(False) is True\n")
-    grown = [{"requirement": "absent is hidden", "tests": MAP[0]["tests"] + [
+    stronger = [{"requirement": "absent is hidden", "tests": MAP[0]["tests"] + [
         {"suite": "py", "file": "tests/test_impl.py", "name": "test_present_shows"}]}, MAP[1]]
-    py_green.red(grown, "--reason", "survivor M1")
+    py_green.write("tests/test_impl.py", TESTS + "\n\ndef test_present_shows():\n    assert visible(False) is True\n")
+    py_green.red(stronger, "--reason", "survivor W")
     py_green.green()
-    code, out = py_green.mutate([weak, {**BREAK_VISIBLE, "id": "K"}, BREAK_TOTAL])
-    assert code == 0
+    code, out = py_green.mutate(plan)
     assert out["results"][0]["killed_by"] == ["test_present_shows"]
-    assert py_green.status()[0] == 0
+    assert (code, py_green.status()[0]) == (0, 0)
+
+    # Back to the weaker tests: what the stronger ones caught proves nothing about these.
+    py_green.write("tests/test_impl.py", TESTS)
+    py_green.red(MAP, "--reason", "revert")
+    py_green.green()
+    py_green.mutate(plan)
+    code, out = py_green.status()
+    assert (code, [m["id"] for m in out["missing"]]) == (1, ["W"])
 
 
 def test_wrong_test_when_only_another_requirement_fails(py_green):
@@ -81,6 +68,19 @@ def test_timeout_is_reported_and_the_file_restored(py_green):
     assert (code, result["result"]) == (1, "timeout")
     assert time.monotonic() - started < 60
     assert py_green.read("src/impl.py") == GOOD
+
+
+def test_only_a_caught_item_is_reused(py_green):
+    """A timeout can be caused by the machine, so running it again must be possible."""
+    config = py_green.read("testproof.toml")
+    slow = {**BREAK_VISIBLE, "replace": "import os, time; time.sleep(60 * os.path.exists('slow'))"}
+    py_green.write("slow", "")
+    py_green.write("testproof.toml", config + "timeout = 4\n")
+    assert one(py_green, **slow)[1]["result"] == "timeout"
+    (py_green.root / "slow").unlink()
+    code, result = one(py_green, **slow)
+    assert (code, result["result"], result["reused"]) == (0, "killed", False)
+    assert one(py_green, **slow)[1]["reused"] is True
 
 
 def test_mutate_is_refused_without_a_current_green(py_green):
@@ -158,7 +158,7 @@ def test_killed_process_is_recovered(py_green):
     process = start_hanging_mutation(py_green)
     process.kill()
     process.wait(timeout=30)
-    for command in (["status", "--group", "g"], ["green", "--group", "g"]):
+    for command in (["view", "--group", "g"], ["green", "--group", "g"]):
         code, out = py_green.run(*command)
         assert code == 2
         assert "recover" in out["error"]
@@ -207,9 +207,11 @@ def test_failures_that_remain_on_the_restored_source_are_not_confirmed(py):
     assert out["restored"] is False
     code, out = py.status()
     assert code == 1
-    assert "not-confirmed" in [m["what"] for m in out["missing"]]
+    assert "no-green" in [m["what"] for m in out["missing"]], "the tests fail on the unchanged source"
     # Repairing the cause does not turn the old results into evidence: they are run again.
     py.write("data.txt", "ok")
+    assert py.green()[0] == 0
+    assert [m["what"] for m in py.status()[1]["missing"]] == ["not-caught", "not-caught"]
     code, out = py.mutate([BREAK_VISIBLE, BREAK_TOTAL])
     assert code == 0
     assert [r["reused"] for r in out["results"]] == [False, False]
@@ -223,38 +225,6 @@ def test_interrupted_batch_is_run_again(py_green):
     py_green.run("recover")
     code, out = py_green.mutate([BREAK_TOTAL])
     assert (code, out["results"][0]["reused"]) == (0, False)
-
-
-@pytest.mark.parametrize("edit", [GOOD + "\n# return not absent\n", GOOD.replace("return not absent", "return  not absent")],
-                         ids=["repeated", "spaced"])
-def test_survivor_stays_when_its_place_is_only_harder_to_find(py_green, edit):
-    one(py_green, replace="return False")
-    py_green.write("src/impl.py", edit)
-    py_green.green()
-    assert "survivor" in [m["what"] for m in py_green.status()[1]["missing"]]
-
-
-def test_survivor_whose_code_is_gone_is_noted(py_green):
-    one(py_green, replace="return False")
-    py_green.write("src/impl.py", GOOD.replace("return not absent", "return absent is False"))
-    py_green.green()
-    code, out = py_green.status()
-    assert "survivor" not in [m["what"] for m in out["missing"]]
-    assert [(n["what"], n["id"]) for n in out["notes"]] == [("survivor-code-gone", "M1")]
-
-
-def test_mutation_that_no_longer_runs_does_not_clear_a_survivor(py_green):
-    weak = {**BREAK_VISIBLE, "replace": "return False"}
-    py_green.mutate([weak])
-    # The same change now meets a source that does not load.
-    py_green.write("src/impl.py", GOOD + "\n# edited\n")
-    py_green.green()
-    py_green.write("tests/test_impl.py", TESTS.replace("from impl import total, visible",
-                   "from impl import total, visible\nassert visible(False)"))
-    py_green.red(MAP, "--reason", "loads only with the right code")
-    py_green.green()
-    assert py_green.mutate([weak])[1]["results"][0]["result"] == "not-run"
-    assert "survivor" in [m["what"] for m in py_green.status()[1]["missing"]]
 
 
 def test_edit_saved_after_reading_is_not_overwritten(py):
@@ -284,3 +254,10 @@ def test_link_out_of_the_project_is_not_mutated(py, tmp_path):
     code, out = py.mutate([{**BREAK_VISIBLE, "file": "src/linked.py"}])
     assert code == 2
     assert "outside" in out["error"]
+
+
+def test_file_with_a_second_hard_link_is_not_mutated(py_green, tmp_path):
+    (tmp_path / "copy.py").hardlink_to(py_green.root / "src/impl.py")
+    code, out = py_green.mutate([BREAK_VISIBLE])
+    assert code == 2
+    assert "hard link" in out["error"]

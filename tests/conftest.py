@@ -14,6 +14,7 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 class Project:
     def __init__(self, root: Path):
         self.root = root
+        self.mapping, self.plan = MAP, [BREAK_VISIBLE, BREAK_TOTAL]
         root.mkdir(parents=True, exist_ok=True)
         subprocess.run(["git", "init", "-q"], cwd=root, check=True, timeout=30)
         self.write(".gitignore", "__pycache__/\n")
@@ -45,16 +46,20 @@ class Project:
         return done.returncode, json.loads(done.stdout)
 
     def red(self, mapping, *extra):
+        self.mapping = mapping
         return self.run("red", "--group", "g", "--map", self.json("map.json", mapping), *extra)
 
     def green(self):
         return self.run("green", "--group", "g")
 
     def mutate(self, plan):
+        self.plan = plan
         return self.run("mutate", "--group", "g", "--plan", self.json("plan.json", plan))
 
-    def status(self):
-        return self.run("status", "--group", "g")
+    def status(self, plan=None, mapping=None):
+        """By default, judge the map and the plan that were used last."""
+        return self.run("status", "--group", "g", "--map", self.json("judged-map.json", mapping or self.mapping),
+                        "--plan", self.json("judged-plan.json", plan or self.plan))
 
 
 PY = Path(sys.executable).as_posix()

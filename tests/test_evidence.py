@@ -1,4 +1,6 @@
 """red, green and status: what counts as evidence and when it expires."""
+import re
+
 from conftest import BREAK_TOTAL, BREAK_VISIBLE, GOOD, MAP, TESTS
 
 
@@ -115,18 +117,49 @@ def test_changed_tests_need_a_reason_and_lose_their_earlier_red(py_green):
 
 def test_status_of_an_unknown_group_is_not_ok(py):
     code, out = py.status()
-    assert code == 1
-    assert out["ok"] is False
+    assert (code, out["ok"], names(out["missing"])) == (1, False, {"no-red"})
 
 
-def test_status_is_ok_only_with_a_kill_for_every_requirement(py_green):
-    assert names(py_green.status()[1]["missing"]) == {"no-kill"}
+def test_status_is_ok_when_every_item_of_the_plan_is_caught(py_green):
+    assert names(py_green.status()[1]["missing"]) == {"not-caught"}
+    py_green.mutate([BREAK_VISIBLE, BREAK_TOTAL])
+    assert py_green.status() == (0, {"ok": True, "group": "g", "missing": [], "notes": []})
+
+
+def test_status_needs_a_caught_item_for_every_requirement(py_green):
     py_green.mutate([BREAK_VISIBLE])
     code, out = py_green.status()
     assert code == 1
-    assert [m["requirement"] for m in out["missing"]] == ["total adds"]
+    assert out["missing"] == [{"what": "no-mutation", "requirement": "total adds"}]
+
+
+def test_status_names_the_item_of_the_plan_that_was_never_run(py_green):
     py_green.mutate([BREAK_VISIBLE, BREAK_TOTAL])
-    assert py_green.status() == (0, {"ok": True, "group": "g", "missing": [], "exceptions": [], "notes": []})
+    extra = {**BREAK_TOTAL, "id": "M3", "replace": "return 0"}
+    code, out = py_green.status(plan=[BREAK_VISIBLE, BREAK_TOTAL, extra])
+    assert code == 1
+    assert [(m["what"], m["id"], m["result"]) for m in out["missing"]] == [("not-caught", "M3", None)]
+
+
+def test_status_judges_the_given_map_and_not_the_recorded_one(py):
+    """The verifier holds the map; a smaller one recorded by someone else must not pass."""
+    py.red([MAP[0]])
+    py.write("src/impl.py", GOOD)
+    py.green()
+    py.mutate([BREAK_VISIBLE])
+    assert py.status()[0] == 0
+    code, out = py.status(mapping=MAP, plan=[BREAK_VISIBLE, BREAK_TOTAL])
+    assert (code, names(out["missing"])) == (1, {"map-differs"})
+
+
+def test_status_refuses_a_plan_that_does_not_fit_the_current_code(py_green):
+    """An equivalent rewrite does not answer the question; the plan has to be updated."""
+    py_green.mutate([BREAK_VISIBLE, BREAK_TOTAL])
+    py_green.write("src/impl.py", GOOD.replace("return not absent", "return (not absent)"))
+    py_green.green()
+    code, out = py_green.status()
+    assert code == 1
+    assert "M1" in out["error"]
 
 
 def test_status_expires_when_the_implementation_changes(py_green):
@@ -144,7 +177,7 @@ def test_status_survives_a_change_outside_code_and_tests(py_green):
     assert py_green.status()[0] == 0
 
 
-def test_already_green_test_needs_its_own_kill(py):
+def test_already_green_test_needs_to_turn_red_itself(py):
     two = [{"requirement": "absent is hidden", "tests": MAP[0]["tests"] + [
         {"suite": "py", "file": "tests/test_impl.py", "name": "test_is_bool"}]}]
     py.write("tests/test_impl.py", TESTS + "\n\ndef test_is_bool():\n    assert visible is not None\n")
@@ -165,17 +198,10 @@ def test_red_caused_by_another_requirements_mutation_counts(py):
     assert [t["status"] for t in py.red(mapping)[1]["tests"]] == ["red", "red", "already-green"]
     py.write("src/impl.py", GOOD)
     py.green()
-    py.mutate([BREAK_TOTAL])
-    assert "never-red" in names(py.status()[1]["missing"])
+    py.mutate([BREAK_TOTAL, BREAK_VISIBLE])
+    assert names(py.status()[1]["missing"]) == {"never-red"}
     py.mutate([BREAK_TOTAL, {**BREAK_VISIBLE, "replace": "return absent"}])
-    assert py.status()[1]["missing"] == []
-
-
-def test_skip_is_an_exception_and_not_evidence(py_green):
-    assert py_green.run("skip", "--group", "g", "--reason", "rename only")[0] == 0
-    code, out = py_green.status()
-    assert (code, out["ok"], out["missing"]) == (3, False, [])
-    assert "rename only" in str(out["exceptions"])
+    assert py.status()[0] == 0
 
 
 def test_emptied_test_does_not_inherit_the_earlier_red(py_green):
@@ -196,8 +222,16 @@ def test_red_is_kept_when_only_the_map_changes(py_green):
     assert (code, out["tests"][0]["status"]) == (0, "red")
 
 
-def test_skip_needs_a_reason(py_green):
-    assert py_green.run("skip", "--group", "g", "--reason", "  ")[0] == 2
+def test_records_of_an_older_rule_set_are_not_used(py_green):
+    py_green.mutate([BREAK_VISIBLE, BREAK_TOTAL])
+    assert py_green.status()[0] == 0
+    records = next((py_green.root / ".git" / "testproof" / "groups").glob("*.jsonl"))
+    text = records.read_text(encoding="utf-8")
+    assert '"rules": ' in text
+    records.write_text(re.sub(r'"rules": \d+', '"rules": 0', text), encoding="utf-8")
+    assert names(py_green.status()[1]["missing"]) == {"no-red"}
+    records.write_text(re.sub(r'"rules": \d+, ', "", text), encoding="utf-8")
+    assert names(py_green.status()[1]["missing"]) == {"no-red"}
 
 
 def test_view_shows_the_implementation_change_and_no_test(py):
