@@ -1,6 +1,7 @@
 """The commands: record red and green, break the code on purpose, and judge the evidence."""
 import difflib
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -261,7 +262,18 @@ class Evidence:
                 batch = []
         return latest
 
-    def mutate(self, plan_path: str, blind: bool = False) -> tuple[int, dict]:
+    @staticmethod
+    def _refuse_if_too_long(suites: list[set[str]], seconds: dict[str, float], max_minutes: int) -> None:
+        """'suites' holds the suites that each mutation to run needs."""
+        # The check of the restored source runs every suite once more.
+        total = sum(seconds[s] for used in suites for s in used) + sum(seconds.values())
+        if total > 60 * max_minutes:
+            minutes = math.ceil(total / 6) / 10
+            raise Refused(f"{len(suites)} mutations would take about {minutes} minutes, more than {max_minutes}; nothing was "
+                          f"mutated. Use fewer, or accept the time with --max-minutes {math.ceil(minutes)}", 1,
+                          estimated_minutes=minutes, mutations=len(suites), seconds_per_run=seconds)
+
+    def mutate(self, plan_path: str, blind: bool = False, *, max_minutes: int) -> tuple[int, dict]:
         mapping = self.red_record()["map"]
         by_requirement = self.tests(mapping)
         plan = self._plan(plan_path, by_requirement)
@@ -276,7 +288,9 @@ class Evidence:
         order = sorted(plan, key=lambda i: last.get(i["key"], KILLED) == KILLED)
         # Only a kill is reused. Any other result may have passed by now, so it is tried again.
         caught = {key: e for key, e in self.results(mark).items() if e["result"] == KILLED}
-        if any(i["key"] not in caught for i in plan):
+        to_run = [{t.suite for t in by_requirement[i["requirement"]]} for i in plan if i["key"] not in caught]
+        if to_run:
+            self._refuse_if_too_long(to_run, green["seconds"], max_minutes)
             self.record("batch", fingerprint=mark)
         for number, item in enumerate(order, 1):
             known = caught.get(item["key"])
@@ -371,7 +385,7 @@ class Evidence:
 
     # --- run -----------------------------------------------------------------------------------
 
-    def run(self, map_path: str, plan_path: str) -> tuple[int, dict]:
+    def run(self, map_path: str, plan_path: str, *, max_minutes: int) -> tuple[int, dict]:
         """green, mutate and status in a row. Wrong input is refused before any test runs."""
         mapping = self._read_map(map_path)
         if self.red_record()["map"] != mapping:
@@ -382,6 +396,6 @@ class Evidence:
             code, answer["green"] = self.green()
             if code:
                 return code, answer
-        answer["mutate"] = self.mutate(plan_path)[1]
+        answer["mutate"] = self.mutate(plan_path, max_minutes=max_minutes)[1]
         code, answer["status"] = self.status(map_path, plan_path)
         return code, {**answer, "ok": answer["status"]["ok"]}

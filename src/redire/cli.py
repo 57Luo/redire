@@ -47,6 +47,9 @@ def parser() -> Parser:
     run = add("run", "green, mutate and status in a row, stopping before any test when the input is wrong")
     run.add_argument("--map", required=True, help="JSON file: the map that was recorded by red")
     run.add_argument("--plan", required=True, help="JSON file: the changes that must be caught")
+    for command in (mutate, run):
+        command.add_argument("--max-minutes", type=int, default=15,
+                             help="refuse to start when the mutations would take longer (default 15)")
     add("recover", "restore the source after an interrupted mutate", group=False)
     return p
 
@@ -73,8 +76,8 @@ def execute(args) -> tuple[int, dict]:
         return {
             "red": lambda: evidence.red(args.map, args.reason),
             "green": evidence.green,
-            "mutate": lambda: evidence.mutate(args.plan, args.blind),
-            "run": lambda: evidence.run(args.map, args.plan),
+            "mutate": lambda: evidence.mutate(args.plan, args.blind, max_minutes=args.max_minutes),
+            "run": lambda: evidence.run(args.map, args.plan, max_minutes=args.max_minutes),
         }[args.command]()
 
 

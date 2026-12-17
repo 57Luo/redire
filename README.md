@@ -121,6 +121,8 @@ redire run --group sync --map map.json --plan plan.json
 
 `mutate` 最後會用還原後的原始碼再跑一次測試。沒有通過，或中途被中斷時，這一批結果全部作廢。清單很長時，分成多個檔案分次執行 `mutate`，最後用完整的 `plan.json` 檢查 `status`。
 
+`mutate` 與 `run` 在改壞第一處之前，先用 `green` 的執行時間估算總時間。超過 15 分鐘時不執行，結束碼為 1，並列出估計時間（`estimated_minutes`）、要跑的處數（`mutations`）與每個套件跑一次的秒數（`seconds_per_run`）。減少改壞處，或用 `--max-minutes N` 接受較長的時間。
+
 測試轉綠後才補的測試，或 `red` 之後改過的測試，沒有紅燈紀錄。它們必須被計畫中的某一項弄紅，`status` 才成立。
 
 ## 指令
@@ -131,9 +133,9 @@ redire run --group sync --map map.json --plan plan.json
 | `red --map FILE [--reason TEXT]` | 記錄實作前的失敗。測試在上次 `red` 後有改動時，必須給 `--reason`，而且先前的紅燈全部失效 |
 | `green` | 確認測試通過，且未被修改 |
 | `view [--context N]` | 顯示實作的變動，不含測試 |
-| `mutate --plan FILE [--blind]` | 逐項改壞、測試、還原。已抓到的項目不重跑。`--blind` 不輸出測試名稱與斷言訊息，給選改壞處、不該知道測試內容的人或 agent 用 |
+| `mutate --plan FILE [--blind] [--max-minutes N]` | 逐項改壞、測試、還原。已抓到的項目不重跑。`--blind` 不輸出測試名稱與斷言訊息，給選改壞處、不該知道測試內容的人或 agent 用 |
 | `status --map FILE --plan FILE` | 計畫的每一項是否都被抓到 |
-| `run --map FILE --plan FILE` | 依序執行 `green`、`mutate`、`status`，結束碼取自 `status`。`green` 不成立時停止。目前內容已有有效的 `green` 時直接沿用 |
+| `run --map FILE --plan FILE [--max-minutes N]` | 依序執行 `green`、`mutate`、`status`，結束碼取自 `status`。`green` 不成立時停止。目前內容已有有效的 `green` 時直接沿用 |
 | `recover` | `mutate` 或 `run` 被強制終止後，還原原始碼 |
 
 除了 `init` 與 `recover`，每個指令都要 `--group`。
