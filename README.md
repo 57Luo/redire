@@ -20,6 +20,8 @@ redire 執行專案原有的測試指令，並留下三種證據：
 uv tool install git+https://github.com/57Luo/redire
 ```
 
+更新：`uv tool upgrade redire`
+
 ## 快速上手
 
 以下用 Python 專案示範。
