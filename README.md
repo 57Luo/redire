@@ -57,6 +57,7 @@ redire red --group sync --map map.json
 
 `group` 是一組一起驗收的需求，名稱自訂。
 編譯式語言要先放好介面骨架，測試才編譯得過。編譯失敗不算紅燈。
+實作已經存在時，`red` 把通過的測試記為 `already-green`，結束碼仍是 0。之後每個測試都必須被某一項改壞處弄紅。
 
 **3. 寫實作，選改壞處，寫 `plan.json`**
 
@@ -73,7 +74,7 @@ redire view --group sync
   "intent": "忘記檢查目標端已存在"}]
 ```
 
-`view` 顯示實作改了什麼，不顯示測試。由沒看過測試的人或 agent 依它選改壞處，才不會專挑測試一定抓得到的地方。實作在 `red` 之前就存在時，`view` 沒有內容，改看需求與實作檔。
+`view` 顯示實作改了什麼，不顯示測試。寫測試的人或 agent 不得選改壞處：他會專挑測試一定抓得到的地方。另外找一個沒看過測試的人或 agent，只給他需求、`view` 的輸出與實作檔。找不到時照樣可以執行，但要在驗收紀錄註明改壞處不是獨立選出的。實作在 `red` 之前就存在時，`view` 沒有內容，改看需求與實作檔。
 
 **4. 取得完整判定**
 
@@ -109,7 +110,7 @@ redire run --group sync --map map.json --plan plan.json
 | `timeout` | 超過時限 | 重跑、延長 `timeout`，或換一種改法 |
 | `not-run` | 改壞後無法編譯或載入，測試沒有執行 | 換一種改法 |
 
-`killed` 的 `kind` 說明測試怎麼失敗：`assertion` 是斷言失敗，`error` 是程式拋出例外，`unknown` 是報告沒有足夠資訊。三者都算抓到。
+`killed` 的 `kind` 說明測試怎麼失敗：`assertion` 是斷言失敗，`error` 是程式拋出例外，`unknown` 是報告沒有足夠資訊。三者都算抓到。自己產生 JUnit 報告時，在斷言失敗的 `<failure>` 寫 `type="AssertionError"`，才會判為 `assertion`。
 
 不是靠斷言抓到的項目，`status` 會列在 `notes`（`caught-without-assertion`），不影響結束碼。驗收時讀它的 `message`：
 
@@ -156,12 +157,12 @@ redire run --group sync --map map.json --plan plan.json
 - 以上五種在 Windows 11 上有自動測試。其他能輸出 JUnit XML 的框架只要改設定，但沒有測試過。
 - `flutter test --reporter json` 的格式與 Dart 相同，沒有測試過。
 - `run` 不經過 shell，所以不能用 `&&` 或管線。路徑用正斜線。
-- 一個 repo 可以有多個 `[suite.<name>]`，例如後端與前端各一個。用 `cwd` 指定執行目錄；設定檔與 JSON 內的路徑一律從專案根目錄算起。
+- 一個 repo 可以有多個 `[suite.<name>]`，例如後端與前端各一個。用 `cwd` 指定執行目錄；設定檔與 JSON 內的路徑一律從專案根目錄算起。指令列的 `--map` 與 `--plan` 從目前目錄算起，有 `-C DIR` 時從 `DIR` 算起。
 - 測試名稱要和報告一致。Vitest 與 Dart 的群組測試，名稱含群組名稱。
 - 跨套件的測試，把它會用到的共用實作也列入該套件的 `code`。改壞處只能選在對照表用到的套件範圍內。
 - 一個 crate 同時有 `lib.rs` 與 `main.rs` 時，各設一個套件，用 `--lib` 與 `--bin` 分開。同名測試出現在兩個執行檔時，工具不採用。
 - Rust 測試寫在實作檔內時，加上 `inline_tests = "rust"`。
-- 只有 `code` 與 `tests` 範圍內的檔案改變時，證據才會失效。要納入 lock 檔或測試框架的設定檔，把它列入 `code`；它也會出現在 `view`，並且可以被選為改壞處。
+- 只有 `code` 與 `tests` 範圍內的檔案改變時，證據才會失效。自己寫的測試啟動腳本、lock 檔與測試框架的設定檔，都要列入 `code`，否則改了之後仍會沿用舊結果；它也會出現在 `view`，並且可以被選為改壞處。
 - 其他選項：`env = { NAME = "value" }`、`timeout = 秒數`。
 - `mutate` 的單項時限預設為 `green` 執行時間的 10 倍，最少 60 秒。
 
