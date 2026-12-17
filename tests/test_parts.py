@@ -3,6 +3,7 @@ import re
 from pathlib import Path
 
 import pytest
+from conftest import MAP
 from redire import inline, project, readers
 
 SRC = Path(__file__).resolve().parents[1] / "src" / "redire"
@@ -96,6 +97,15 @@ def test_missing_test_command_is_an_environment_error(py):
     code, out = py.red(MAP)
     assert code == 2
     assert "no-such-program-xyz" in out["error"]
+
+
+def test_records_that_cannot_be_written_are_an_environment_error(py):
+    """A sandbox may protect .git. Exit code 1 would read as 'the evidence is negative'."""
+    py.write(".git/redire", "a file where the folder has to be")
+    code, out = py.red(MAP)
+    assert (code, out["ok"]) == (2, False)
+    assert "redire" in out["error"]
+    assert "Traceback" not in py.stderr
 
 
 def test_init_writes_a_configuration_once(blank):

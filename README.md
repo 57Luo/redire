@@ -143,7 +143,7 @@ redire run --group sync --map map.json --plan plan.json
 除了 `init` 與 `recover`，每個指令都要 `--group`。
 
 每個指令輸出一個 JSON 物件。結束碼：0 成立，1 不成立，2 用法或環境錯誤。
-在 CI 或 hook 中，檢查 `redire status` 的結束碼。`notes` 不影響結束碼，驗收的人要另外讀。紀錄存在本機的 `.git` 內，所以要在產生紀錄的同一個工作目錄檢查。
+在 CI 或 hook 中，檢查 `redire status` 的結束碼。`notes` 不影響結束碼，驗收的人要另外讀。紀錄存在本機的 `.git` 內，所以要在產生紀錄的同一個工作目錄檢查。agent 的沙箱若禁止寫入 `.git`，要讓 redire 在沙箱外執行，否則結束碼為 2。
 
 ## 各測試框架的設定
 

@@ -91,5 +91,7 @@ def main() -> None:
         code, answer = execute(parser().parse_args())
     except Refused as e:
         code, answer = e.code, {"ok": False, "error": str(e), **e.details}
+    except OSError as e:  # e.g. a sandbox that protects .git; exit code 1 would mean negative evidence
+        code, answer = 2, {"ok": False, "error": f"a file or folder cannot be used: {e}"}
     print(json.dumps(answer, ensure_ascii=False, indent=2))
     sys.exit(code)
