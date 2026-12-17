@@ -16,6 +16,10 @@ redire = "redire.cli:main"
 [dependency-groups]
 dev = ["pytest>=8", "pytest-timeout>=2.3"]
 
+# Without this, uv keeps an old build when only the source of a local checkout changed.
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }]
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/redire"]
 
