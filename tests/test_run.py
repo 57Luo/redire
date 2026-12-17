@@ -28,6 +28,18 @@ def test_one_command_gives_the_whole_verdict(py_done):
     assert py_done.read("src/impl.py") == GOOD
 
 
+def test_input_files_are_relative_to_the_directory_given_with_C(py):
+    """-C promises to act as if started there; '../.git' exists only as seen from src."""
+    files = ("--map", "../.git/map.json", "--plan", "../.git/plan.json")
+    py.json("map.json", MAP)
+    py.json("plan.json", [BREAK_VISIBLE, BREAK_TOTAL])
+    assert py.run("-C", "src", "red", "--group", "g", *files[:2])[0] == 0
+    py.write("src/impl.py", GOOD)
+    assert py.run("-C", "src", "run", "--group", "g", *files)[0] == 0
+    # An absolute path stays what it is.
+    assert py.run("-C", "src", "status", "--group", "g", "--map", py.json("map.json", MAP), *files[2:])[0] == 0
+
+
 def test_second_run_reuses_everything(py_done):
     assert py_done.verify()[0] == 0
     before = py_done.records()

@@ -56,6 +56,9 @@ def parser() -> Parser:
 
 def execute(args) -> tuple[int, dict]:
     root = find_root(Path(args.cwd))
+    for name in ("map", "plan"):
+        if getattr(args, name, None):
+            setattr(args, name, str(Path(args.cwd, getattr(args, name))))
     if args.command == "init":
         if (root / CONFIG).exists():
             raise Refused(f"{CONFIG} already exists")
