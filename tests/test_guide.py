@@ -23,7 +23,7 @@ def text(project):
 
 def test_help_gives_the_order_of_the_steps(blank):
     shown = help_of(blank)
-    steps = [shown.index(f"redire {c} --group") for c in ("red", "view", "run")]
+    steps = [shown.index(f"redire {c} --group") for c in ("red", "green", "view", "run")]
     assert steps == sorted(steps)
     assert "redire init" in shown
 
@@ -48,11 +48,21 @@ def test_a_malformed_file_is_answered_with_an_example(py_green):
     assert set(py_green.mutate([{"id": "M1"}])[1]["example"][0]) == set(BREAK_VISIBLE)
 
 
-def test_after_red_comes_the_implementation_and_then_someone_else(py):
+def test_after_red_come_the_implementation_and_green_only(py):
+    """Breaking the code after every group would be repeated, because the next group voids it."""
     assert py.red(MAP)[0] == 0
     assert "implementation" in text(py)
-    assert "redire view --group g" in text(py)
+    assert "redire green --group g" in text(py)
+    assert "redire view" not in text(py)
     assert "already" not in text(py)
+
+
+def test_after_green_the_mutations_may_wait(py_green):
+    assert py_green.green()[0] == 0
+    # The reader decides when, so the text names the fact that decides it and both cases.
+    for part in ("voids", "wait", "do it now"):
+        assert part in text(py_green)
+    assert "redire view --group g" in text(py_green)
 
 
 def test_after_red_tests_that_passed_already_are_pointed_out(py):
@@ -111,6 +121,7 @@ def test_a_kill_without_an_assertion_has_to_be_read(py_green):
 
 def test_status_without_a_plan_says_what_is_left(py_green):
     py_green.run("status", "--group", "g", "--map", py_green.json("m.json", MAP))
+    assert "do it now" in text(py_green)
     assert "redire view --group g" in text(py_green)
 
 

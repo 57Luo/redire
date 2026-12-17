@@ -10,6 +10,9 @@ how it goes, for one group of requirements:
   1. Write the tests and the map, before the implementation.
          redire red --group NAME --map MAP
   2. Write the implementation. Do not change the tests.
+         redire green --group NAME
+     Wait with steps 3 to 5 while code or tests will still change, for another group or after a review:
+     every change voids them.
   3. Someone who has not seen the tests chooses how to break it, and writes the plan.
      Start a new agent for this. Whoever wrote the tests chooses what they already catch.
          redire view --group NAME
@@ -83,6 +86,13 @@ def _choose(group: str) -> str:
             "Only when you cannot start one and nobody else can do it, choose yourself, and say so in your report.")
 
 
+def _open(group: str) -> str:
+    return ("Whether the tests guard the requirements is still open. Any later change of a file in 'code' or 'tests' of redire.toml "
+            "voids the answer, related or not. Such changes are still to come, for example another group or a review: wait. "
+            "This was the last one: do it now. A workflow that names the moment decides it. "
+            f"When it is time: {_choose(group)}")
+
+
 def _names(rows: list[dict], key: str) -> str:
     return ", ".join(dict.fromkeys(r[key] for r in rows))
 
@@ -129,7 +139,7 @@ def _judged(answer: dict, group: str) -> list[str]:
                      "requirement caused it: accept. The changed code is invalid: have it written another way. "
                      "The test asserts nothing: add the assertion.")
     if notes["mutations-not-checked"]:
-        lines.append(f"Whether the tests guard the requirements is still open. {_choose(group)}")
+        lines.append(_open(group))
     elif answer["ok"]:
         lines.append("Report to whoever accepts the work: ok, how many changes were noticed, who chose them, and 'notes'. "
                      "This covers the requirements of the map only; run the full test suite separately.")
@@ -149,9 +159,9 @@ def after(command: str, group: str | None, answer: dict, blind: bool = False) ->
         return ([f"already-green ({_names(early, 'name')}): passed without having failed. Each has to be turned red by a change "
                  "of the plan."] if early else []) + [
             "Check in 'message' that every red test failed because the behaviour is missing.",
-            "Write the implementation, if it is not there yet. Do not change the tests.", _choose(group)]
+            f"Write the implementation, if it is not there yet. Do not change the tests. Then 'redire green --group {group}'."]
     if command == "green":
-        return [_choose(group)] if answer["ok"] else ["Correct the implementation, not the tests. Then run green again."]
+        return [_open(group)] if answer["ok"] else ["Correct the implementation, not the tests. Then run green again."]
     if command == "mutate":
         if blind:
             return _blind(answer["results"])
