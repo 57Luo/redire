@@ -176,6 +176,55 @@ def test_status_does_not_list_a_wrong_test_as_caught_without_an_assertion(py_gre
     assert [(m["what"], m["id"], m["result"]) for m in out["missing"]] == [("not-caught", "X", "wrong-test")]
 
 
+def without_plan(project, mapping=MAP):
+    return project.run("status", "--group", "g", "--map", project.json("judged-map.json", mapping))
+
+
+def test_status_without_a_plan_accepts_red_and_green_and_says_what_it_left_out(py_green):
+    """Someone who forgot --plan must not take this for an answer about the mutations."""
+    assert without_plan(py_green) == (0, {
+        "ok": True, "group": "g", "missing": [], "notes": [{"what": "mutations-not-checked", "detail": "no --plan was given"}]})
+
+
+def test_status_without_a_plan_names_a_missing_red_and_green(py):
+    assert [m["what"] for m in without_plan(py)[1]["missing"]] == ["no-red"]
+    assert py.red(MAP)[0] == 0
+    code, out = without_plan(py)
+    assert (code, [m["what"] for m in out["missing"]]) == (1, ["no-green"])
+    assert names(out["notes"]) == {"mutations-not-checked"}
+    assert [m["what"] for m in without_plan(py, MAP[:1])[1]["missing"]] == ["map-differs"]
+
+
+def test_status_without_a_plan_does_not_accept_green_of_earlier_content(py_green):
+    py_green.write("src/impl.py", GOOD + "\n# edited\n")
+    code, out = without_plan(py_green)
+    assert (code, [m["what"] for m in out["missing"]]) == (1, ["no-green"])
+
+
+def test_status_without_a_plan_names_a_test_that_was_never_red(py):
+    """A test written for existing code has to be proven by a mutation, so a plan is needed."""
+    py.write("src/impl.py", GOOD.replace("return sum(items)", "raise NotImplementedError"))
+    assert py.red(MAP)[0] == 0
+    py.write("src/impl.py", GOOD)
+    assert py.green()[0] == 0
+    code, out = without_plan(py)
+    assert (code, out["missing"]) == (
+        1, [{"what": "never-red", "requirement": "absent is hidden", "test": "test_absent_hides"}])
+    py.mutate([BREAK_VISIBLE, BREAK_TOTAL])
+    assert py.status()[0] == 0
+
+
+def test_status_with_a_plan_never_says_that_the_mutations_were_not_checked(py_green):
+    code, out = py_green.status([BREAK_VISIBLE, BREAK_TOTAL])
+    assert (code, names(out["missing"]), out["notes"]) == (1, {"not-caught"}, [])
+
+
+def test_an_empty_plan_is_not_the_same_as_no_plan(py_green):
+    code, out = py_green.run("status", "--group", "g", "--map", py_green.json("m.json", MAP), "--plan", py_green.json("p.json", []))
+    assert code == 2
+    assert "non-empty" in out["error"]
+
+
 def test_status_needs_a_caught_item_for_every_requirement(py_green):
     py_green.mutate([BREAK_VISIBLE])
     code, out = py_green.status()

@@ -91,8 +91,9 @@ redire run --group sync --map map.json --plan plan.json
 - 選改壞處的人不能看到測試內容：`mutate --blind`。`run` 需要對照表，所以沒有這個選項。
 - 只跑一部分改壞處：另存較短的計畫，交給 `mutate`。
 - 在 CI 或 hook 檢查既有的證據，不執行測試：`status`。
+- 還沒做改壞測試，只檢查測試紅過、現在是綠的：`status` 不給 `--plan`。此時 `notes` 會有 `mutations-not-checked`，結束碼 0 不代表測試守得住需求。從沒紅過的測試仍列為缺少證據，要用改壞處證明。
 
-`status` 只回答一件事：這份 `plan.json` 的每一項，是否都被這份 `map.json` 的測試抓到，而且是在目前的程式上。它不看先前計畫過什麼，所以兩份檔案要由驗收的一方保管。
+給了 `--plan` 時，`status` 只回答一件事：這份 `plan.json` 的每一項，是否都被這份 `map.json` 的測試抓到，而且是在目前的程式上。它不看先前計畫過什麼，所以兩份檔案要由驗收的一方保管。
 
 ## 怎麼選改壞處
 
@@ -135,7 +136,7 @@ redire run --group sync --map map.json --plan plan.json
 | `green` | 確認測試通過，且未被修改 |
 | `view [--context N]` | 顯示實作的變動，不含測試 |
 | `mutate --plan FILE [--blind] [--max-minutes N]` | 逐項改壞、測試、還原。已抓到的項目不重跑。`--blind` 不輸出測試名稱與斷言訊息，給選改壞處、不該知道測試內容的人或 agent 用 |
-| `status --map FILE --plan FILE` | 計畫的每一項是否都被抓到 |
+| `status --map FILE [--plan FILE]` | 計畫的每一項是否都被抓到。不給 `--plan` 時只檢查紅燈與綠燈 |
 | `run --map FILE --plan FILE [--max-minutes N]` | 依序執行 `green`、`mutate`、`status`，結束碼取自 `status`。`green` 不成立時停止。目前內容已有有效的 `green` 時直接沿用 |
 | `recover` | `mutate` 或 `run` 被強制終止後，還原原始碼 |
 

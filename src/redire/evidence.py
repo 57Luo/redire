@@ -345,10 +345,11 @@ class Evidence:
 
     # --- status --------------------------------------------------------------------------------
 
-    def status(self, map_path: str, plan_path: str) -> tuple[int, dict]:
+    def status(self, map_path: str, plan_path: str | None) -> tuple[int, dict]:
         """Is every item of this plan caught, by the tests of this map, on the current content?
 
         Both files come from whoever asks. Nothing is inferred from what was planned earlier.
+        Without a plan, only red and green are judged, and the answer says so.
         """
         mapping = self._read_map(map_path)
         red, missing = self.last("red"), []
@@ -361,7 +362,7 @@ class Evidence:
             missing.append({"what": "no-green", "detail": "no passing run for the current content"})
         else:
             results = self.results(green["fingerprint"])
-            plan = self._plan(plan_path, [r["requirement"] for r in mapping], code=1)
+            plan = [] if plan_path is None else self._plan(plan_path, [r["requirement"] for r in mapping], code=1)
             for item in plan:
                 found = results.get(item["key"])
                 if found is None or found["result"] != KILLED:
@@ -373,7 +374,7 @@ class Evidence:
                                  "intent": item["intent"], "kind": found["kind"], "message": found["message"]})
             planned = {i["requirement"] for i in plan}
             missing += [{"what": "no-mutation", "requirement": r["requirement"]}
-                        for r in mapping if r["requirement"] not in planned]
+                        for r in mapping if plan_path is not None and r["requirement"] not in planned]
             # A test has been red whichever requirement the mutation was aimed at.
             seen_red = {tuple(t) for i in plan if i["key"] in results for t in results[i["key"]]["failed"]}
             seen_red |= {(t["suite"], t["file"], t["name"]) for t in red["tests"] if t["status"] == "red"}
@@ -381,6 +382,8 @@ class Evidence:
                         for r in mapping for t in r["tests"] if (t["suite"], t["file"], t["name"]) not in seen_red]
         notes = [{"what": "tests-changed", "files": e["changed_tests"], "reason": e["reason"]}
                  for e in self.events if e["event"] == "red" and e["changed_tests"]] + weak
+        if plan_path is None:
+            notes.append({"what": "mutations-not-checked", "detail": "no --plan was given"})
         return 1 if missing else 0, {"ok": not missing, "group": self.group, "missing": missing, "notes": notes}
 
     # --- run -----------------------------------------------------------------------------------
