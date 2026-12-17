@@ -5,7 +5,7 @@ import math
 import sys
 from pathlib import Path
 
-from redire import inline, runner
+from redire import guide, inline, runner
 from redire.errors import Refused
 from redire.project import Project, Suite, digest, git, matches
 from redire.runner import EXCERPT, Test
@@ -19,12 +19,14 @@ def _load(path: str, what: str, fields: dict[str, type]) -> list[dict]:
         value = json.loads(Path(path).read_text(encoding="utf-8-sig"))
     except (OSError, ValueError) as e:
         raise Refused(f"the {what} cannot be read: {e}") from None
+    example = guide.MAP_EXAMPLE if what == "map" else guide.PLAN_EXAMPLE
     if not isinstance(value, list) or not value:
-        raise Refused(f"the {what} must be a non-empty list")
+        raise Refused(f"the {what} must be a non-empty list", example=example)
     for item in value:
         for key, kind in fields.items():
             if not isinstance(item, dict) or not isinstance(item.get(key), kind):
-                raise Refused(f"the {what} needs '{key}' in every item: {json.dumps(item, ensure_ascii=False)[:200]}")
+                raise Refused(f"the {what} needs '{key}' in every item: {json.dumps(item, ensure_ascii=False)[:200]}",
+                              example=example)
     return value
 
 
@@ -142,7 +144,7 @@ class Evidence:
         for r in mapping:
             for t in r["tests"]:
                 if not isinstance(t, dict) or not all(isinstance(t.get(k), str) and t[k] for k in ("suite", "file", "name")):
-                    raise Refused(f"a test of '{r['requirement']}' needs suite, file and name")
+                    raise Refused(f"a test of '{r['requirement']}' needs suite, file and name", example=guide.MAP_EXAMPLE)
         return [{"requirement": r["requirement"],
                  "tests": [{k: t[k] for k in ("suite", "file", "name")} for t in r["tests"]]} for r in mapping]
 
@@ -161,7 +163,8 @@ class Evidence:
             old, new = (inline.without_tests(kind, b.decode("utf-8", "replace").replace("\r\n", "\n")).splitlines()
                         for b in (old, new))
             parts += difflib.unified_diff(old, new, f"a/{path}", f"b/{path}", lineterm="", n=context)
-        return 0, {"requirements": [r["requirement"] for r in red["map"]], "diff": "\n".join(parts)}
+        return 0, {"how_to_choose": guide.HOW_TO_CHOOSE, "plan_example": guide.PLAN_EXAMPLE,
+                   "requirements": [r["requirement"] for r in red["map"]], "files": sorted(now), "diff": "\n".join(parts)}
 
     # --- mutate --------------------------------------------------------------------------------
 

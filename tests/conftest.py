@@ -44,7 +44,11 @@ class Project:
                               text=True, encoding="utf-8", timeout=280)
         self.stderr = done.stderr
         assert done.stdout.strip(), f"no output, exit {done.returncode}: {done.stderr}"
-        return done.returncode, json.loads(done.stdout)
+        answer = json.loads(done.stdout)
+        # Some shells replace the exit code, so the answer must carry it too.
+        assert answer.pop("exit_code") == done.returncode
+        self.next = answer.pop("next", [])
+        return done.returncode, answer
 
     def red(self, mapping, *extra):
         self.mapping = mapping
