@@ -10,7 +10,9 @@ redire 執行專案原有的測試指令，並留下三種證據：
 2. 實作完成後，測試會通過，而且測試沒被改過（`green`）。
 3. 把實作改壞，測試會轉紅（`mutate`）。
 
-它不綁語言，也不綁開發流程。人、agent 和 CI 都用同一組指令。
+它不綁語言，也不綁開發流程。
+
+它只用在開發中：從寫測試開始，到整份工作提交之前。開發新功能、修 bug、替既有程式補測試都適用。合併之後有沒有弄壞東西，由一般的完整測試檢查。
 
 ## 有測試失敗，不代表這條需求有人守
 
@@ -50,7 +52,7 @@ uv tool install git+https://github.com/57Luo/redire
 - `redire view`：給選改壞處的人，說明怎麼選。
 - 每個指令的輸出：`next` 寫下一步要做什麼。
 
-在 CI 或 hook 中，檢查 `redire status` 的結束碼：0 成立，1 不成立，2 用法或環境錯誤。用 `pwsh -Command` 執行時，PowerShell 會把 2 變成 1，要在指令後面加 `; exit $LASTEXITCODE`，或改讀 JSON 的 `exit_code`。
+在腳本或 hook 中，檢查 `redire status` 的結束碼：0 成立，1 不成立，2 用法或環境錯誤。用 `pwsh -Command` 執行時，PowerShell 會把 2 變成 1，要在指令後面加 `; exit $LASTEXITCODE`，或改讀 JSON 的 `exit_code`。紀錄存在本機的 `.git`，所以要在產生紀錄的同一個工作目錄檢查。
 
 ## 支援的測試框架
 
