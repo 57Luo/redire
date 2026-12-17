@@ -17,7 +17,7 @@ redire 執行專案原有的測試指令，並留下三種證據：
 需要 Python 3.11 以上與 Git。沒有其他執行期依賴。
 
 ```
-uv tool install git+<這個 repo 的網址>
+uv tool install git+https://github.com/57Luo/redire
 ```
 
 ## 快速上手
