@@ -338,7 +338,7 @@ class Evidence:
         """
         mapping = self._read_map(map_path)
         red, missing = self.last("red"), []
-        green = self.current_green()
+        green, weak = self.current_green(), []
         if red is None:
             missing.append({"what": "no-red", "detail": "run 'redire red' first"})
         elif red["map"] != mapping:
@@ -353,6 +353,10 @@ class Evidence:
                 if found is None or found["result"] != KILLED:
                     missing.append({"what": "not-caught", "id": item["id"], "requirement": item["requirement"],
                                     "intent": item["intent"], "result": found["result"] if found else None})
+                elif found["kind"] != "assertion":
+                    # Invalid code that is loaded inside a test fails it as well; a person must tell the two apart.
+                    weak.append({"what": "caught-without-assertion", "id": item["id"], "requirement": item["requirement"],
+                                 "intent": item["intent"], "kind": found["kind"], "message": found["message"]})
             planned = {i["requirement"] for i in plan}
             missing += [{"what": "no-mutation", "requirement": r["requirement"]}
                         for r in mapping if r["requirement"] not in planned]
@@ -362,7 +366,7 @@ class Evidence:
             missing += [{"what": "never-red", "requirement": r["requirement"], "test": t["name"]}
                         for r in mapping for t in r["tests"] if (t["suite"], t["file"], t["name"]) not in seen_red]
         notes = [{"what": "tests-changed", "files": e["changed_tests"], "reason": e["reason"]}
-                 for e in self.events if e["event"] == "red" and e["changed_tests"]]
+                 for e in self.events if e["event"] == "red" and e["changed_tests"]] + weak
         return 1 if missing else 0, {"ok": not missing, "group": self.group, "missing": missing, "notes": notes}
 
     # --- run -----------------------------------------------------------------------------------

@@ -126,6 +126,56 @@ def test_status_is_ok_when_every_item_of_the_plan_is_caught(py_green):
     assert py_green.status() == (0, {"ok": True, "group": "g", "missing": [], "notes": []})
 
 
+def test_status_lists_what_was_caught_without_an_assertion(py_green):
+    """An exception may only mean that the changed code is invalid, so whoever accepts must see it."""
+    crash = {**BREAK_VISIBLE, "replace": "raise ValueError('boom')", "intent": "crashes"}
+    py_green.mutate([crash, BREAK_TOTAL])
+    code, out = py_green.status()
+    assert (code, out["missing"]) == (0, [])
+    [note] = out["notes"]
+    assert "ValueError: boom" in note.pop("message")
+    assert note == {"what": "caught-without-assertion", "id": "M1", "requirement": "absent is hidden",
+                    "intent": "crashes", "kind": "error"}
+
+
+def test_status_shows_a_syntax_error_caught_without_an_assertion(py):
+    """Code loaded inside the test fails that test, so the report cannot tell it from a caught mistake."""
+    py.write("tests/test_impl.py", "def test_absent_hides():\n    from impl import visible\n    assert visible(True) is False\n")
+    assert py.red(MAP[:1])[0] == 0
+    py.write("src/impl.py", GOOD)
+    assert py.green()[0] == 0
+    py.mutate([{**BREAK_VISIBLE, "replace": "return (", "intent": "does not parse"}])
+    [note] = py.status()[1]["notes"]
+    assert (note["what"], note["id"], note["kind"]) == ("caught-without-assertion", "M1", "error")
+    assert "SyntaxError" in note["message"]
+
+
+def test_status_lists_an_unknown_failure_as_caught_without_an_assertion(py):
+    """Not every report says how a test failed; that must not read as an assertion."""
+    py.write("tests/test_impl.py", "import pytest\nfrom impl import visible\n\n\n"
+             "def test_absent_hides():\n    if visible(True):\n        pytest.fail('shown')\n")
+    assert py.red(MAP[:1])[0] == 0
+    py.write("src/impl.py", GOOD)
+    assert py.green()[0] == 0
+    py.mutate([BREAK_VISIBLE])
+    assert [(n["what"], n["id"], n["kind"]) for n in py.status()[1]["notes"]] == [("caught-without-assertion", "M1", "unknown")]
+
+
+def test_status_lists_changed_tests_and_items_caught_without_an_assertion_together(py_green):
+    py_green.write("tests/test_impl.py", TESTS + "\n# edited\n")
+    assert py_green.red(MAP, "--reason", "adds a comment")[0] == 0
+    assert py_green.green()[0] == 0
+    py_green.mutate([{**BREAK_VISIBLE, "replace": "raise ValueError('boom')"}, BREAK_TOTAL])
+    assert names(py_green.status()[1]["notes"]) == {"tests-changed", "caught-without-assertion"}
+
+
+def test_status_does_not_list_a_wrong_test_as_caught_without_an_assertion(py_green):
+    py_green.mutate([BREAK_VISIBLE, BREAK_TOTAL, {**BREAK_TOTAL, "id": "X", "requirement": "absent is hidden"}])
+    code, out = py_green.status()
+    assert (code, out["notes"]) == (1, [])
+    assert [(m["what"], m["id"], m["result"]) for m in out["missing"]] == [("not-caught", "X", "wrong-test")]
+
+
 def test_status_needs_a_caught_item_for_every_requirement(py_green):
     py_green.mutate([BREAK_VISIBLE])
     code, out = py_green.status()

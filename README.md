@@ -111,6 +111,12 @@ redire run --group sync --map map.json --plan plan.json
 
 `killed` 的 `kind` 說明測試怎麼失敗：`assertion` 是斷言失敗，`error` 是程式拋出例外，`unknown` 是報告沒有足夠資訊。三者都算抓到。
 
+不是靠斷言抓到的項目，`status` 會列在 `notes`（`caught-without-assertion`），不影響結束碼。驗收時讀它的 `message`：
+
+- 例外來自需求被破壞，例如忘記檢查空值：接受。
+- 例外來自語法錯誤或載入失敗：換一種改法。測試在執行中才載入實作時，會出現這種情況。
+- 測試沒有任何斷言：補上斷言。
+
 計畫中只要有一項不是 `killed`，`status` 就不成立。改壞處若其實符合需求，由驗收的一方把它從 `plan.json` 移除，並在自己的審查紀錄說明理由。程式改寫後找不到 `find` 的原文時，更新 `plan.json` 再重跑。
 
 `mutate` 最後會用還原後的原始碼再跑一次測試。沒有通過，或中途被中斷時，這一批結果全部作廢。清單很長時，分成多個檔案分次執行 `mutate`，最後用完整的 `plan.json` 檢查 `status`。
@@ -133,7 +139,7 @@ redire run --group sync --map map.json --plan plan.json
 除了 `init` 與 `recover`，每個指令都要 `--group`。
 
 每個指令輸出一個 JSON 物件。結束碼：0 成立，1 不成立，2 用法或環境錯誤。
-在 CI 或 hook 中，只要檢查 `redire status` 的結束碼。紀錄存在本機的 `.git` 內，所以要在產生紀錄的同一個工作目錄檢查。
+在 CI 或 hook 中，檢查 `redire status` 的結束碼。`notes` 不影響結束碼，驗收的人要另外讀。紀錄存在本機的 `.git` 內，所以要在產生紀錄的同一個工作目錄檢查。
 
 ## 各測試框架的設定
 
@@ -153,6 +159,7 @@ redire run --group sync --map map.json --plan plan.json
 - 跨套件的測試，把它會用到的共用實作也列入該套件的 `code`。改壞處只能選在對照表用到的套件範圍內。
 - 一個 crate 同時有 `lib.rs` 與 `main.rs` 時，各設一個套件，用 `--lib` 與 `--bin` 分開。同名測試出現在兩個執行檔時，工具不採用。
 - Rust 測試寫在實作檔內時，加上 `inline_tests = "rust"`。
+- 只有 `code` 與 `tests` 範圍內的檔案改變時，證據才會失效。要納入 lock 檔或測試框架的設定檔，把它列入 `code`；它也會出現在 `view`，並且可以被選為改壞處。
 - 其他選項：`env = { NAME = "value" }`、`timeout = 秒數`。
 - `mutate` 的單項時限預設為 `green` 執行時間的 10 倍，最少 60 秒。
 
